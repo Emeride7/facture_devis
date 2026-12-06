@@ -65,6 +65,7 @@
     sent:     { label: 'Envoyé',    icon: '📤', cls: 'status-sent'     },
     accepted: { label: 'Accepté',   icon: '✅', cls: 'status-accepted' },
     invoiced: { label: 'Facturé',   icon: '💰', cls: 'status-invoiced' },
+    paid:     { label: 'Payée',     icon: '💳', cls: 'status-paid'     },
     refused:  { label: 'Refusé',    icon: '❌', cls: 'status-refused'  },
     expired:  { label: 'Expiré',    icon: '⏰', cls: 'status-expired'  }
   };
@@ -94,6 +95,30 @@
   /* ============================================================
      UTILITAIRES
      ============================================================ */
+  function safeSet(key, val) {
+    try { window.localStorage.setItem(key, val); return true; }
+    catch (e) { toast('Stockage du navigateur plein : supprimez des documents ou allégez les images.', 'error', 5000); return false; }
+  }
+
+  function readImage(file, maxDim = 480) {
+    return new Promise(resolve => {
+      const r = new FileReader();
+      r.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const k = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.85));
+        };
+        img.onerror = () => resolve(r.result);
+        img.src = r.result;
+      };
+      r.readAsDataURL(file);
+    });
+  }
+
   function uid() {
     return (typeof crypto !== 'undefined' && crypto.randomUUID)
       ? crypto.randomUUID()
@@ -184,28 +209,28 @@
   }
 
   function saveSettings(s) {
-    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(s));
+    safeSet(STORAGE_KEYS.settings, JSON.stringify(s));
+    pushUserData();
   }
 
-  function applySettingsToEditor() {
+  function applySettingsToEditor(onlyEmpty = false) {
     const s = state.settings;
-    const set = (id, val) => { const el = $(id); if (el) el.value = val || ''; };
+    const set = (id, val) => { const el = $(id); if (el && !(onlyEmpty && el.value)) el.value = val || ''; };
     set('#emitterName', s.companyName);
     set('#emitterAddress', s.address);
     set('#emitterExtra', `${s.city || ''} ${s.country || ''}`.trim());
     set('#emitterTel', s.phone);
     set('#emitterEmail', s.email);
-    set('#currency', s.defaultCurrency || 'CFA');
-    set('#vatRate', s.vatRate || 18);
+    if (!onlyEmpty) { set('#currency', s.defaultCurrency || 'CFA'); set('#vatRate', s.vatRate || 18); }
     
-    if (s.logo) {
+    if (s.logo && !(onlyEmpty && state.logoDataURL)) {
       state.logoDataURL = s.logo;
       const lp = $('#logoPreview'), lph = $('#logoPlaceholder');
       if (lp) { lp.src = s.logo; lp.style.display = 'block'; }
       if (lph) lph.style.display = 'none';
     }
     
-    if (s.signature) {
+    if (s.signature && !(onlyEmpty && state.sigImgDataURL)) {
       state.sigImgDataURL = s.signature;
       const sp = $('#sigImgPreview'), sph = $('#sigUploadPlaceholder'), scb = $('#btnClearSig');
       if (sp) { sp.src = s.signature; sp.style.display = 'block'; }
@@ -213,7 +238,7 @@
       if (scb) scb.style.display = 'flex';
     }
     
-    if (s.paymentTerms) set('#docNotes', s.paymentTerms + (s.generalTerms ? '\n\n' + s.generalTerms : ''));
+    if (s.paymentTerms && !onlyEmpty) set('#docNotes', s.paymentTerms + (s.generalTerms ? '\n\n' + s.generalTerms : ''));
   }
 
   function populateSettingsPanel() {
@@ -266,16 +291,15 @@
     $('#settingsLogoUpload')?.addEventListener('change', e => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = ev => {
+      readImage(file).then(dataUrl => {
+        const ev = { target: { result: dataUrl } };
         state.settings.logo = ev.target.result;
         const preview = $('#settingsLogoPreview');
         if (preview) preview.innerHTML = `<img src="${ev.target.result}" alt="Logo">`;
         const remove = $('#settingsLogoRemove');
         if (remove) remove.style.display = 'flex';
         toast('Logo importé', 'success');
-      };
-      reader.readAsDataURL(file);
+      });
     });
     
     $('#settingsLogoRemove')?.addEventListener('click', () => {
@@ -292,16 +316,15 @@
     $('#settingsSigUpload')?.addEventListener('change', e => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = ev => {
+      readImage(file).then(dataUrl => {
+        const ev = { target: { result: dataUrl } };
         state.settings.signature = ev.target.result;
         const preview = $('#settingsSigPreview');
         if (preview) preview.innerHTML = `<img src="${ev.target.result}" alt="Signature">`;
         const remove = $('#settingsSigRemove');
         if (remove) remove.style.display = 'flex';
         toast('Signature importée', 'success');
-      };
-      reader.readAsDataURL(file);
+      });
     });
     
     $('#settingsSigRemove')?.addEventListener('click', () => {
@@ -337,10 +360,42 @@
         reminders: $('#settingReminders')?.checked !== false
       };
       saveSettings(state.settings);
-      applySettingsToEditor();
+      applySettingsToEditor(true);
       renderDashboard();
       toast('Informations enregistrées', 'success');
     });
+  }
+
+  /* ============================================================
+     SYNCHRO COMPTE (paramètres, clients, articles, compteurs)
+     ============================================================ */
+  let _syncTimer = null;
+  function pushUserData() {
+    if (!state.currentUser) return;
+    clearTimeout(_syncTimer);
+    _syncTimer = setTimeout(async () => {
+      try {
+        await supabase.from('user_data').upsert({
+          user_id: state.currentUser.id,
+          settings: state.settings, clients: getClients(), articles: getArticles(), counters: getCounters(),
+          updated_at: new Date().toISOString()
+        });
+      } catch (e) { console.warn('Sync user_data:', e); }
+    }, 1500);
+  }
+
+  async function pullUserData() {
+    if (!state.currentUser) return;
+    try {
+      const { data, error } = await supabase.from('user_data').select('*').eq('user_id', state.currentUser.id).maybeSingle();
+      if (error || !data) { pushUserData(); return; }
+      if (data.settings && Object.keys(data.settings).length) safeSet(STORAGE_KEYS.settings, JSON.stringify(data.settings));
+      if (Array.isArray(data.clients) && data.clients.length) safeSet(STORAGE_KEYS.clients, JSON.stringify(data.clients));
+      if (Array.isArray(data.articles) && data.articles.length) safeSet(STORAGE_KEYS.articles, JSON.stringify(data.articles));
+      const local = getCounters(), remote = data.counters || {}, merged = {};
+      new Set([...Object.keys(local), ...Object.keys(remote)]).forEach(k => { merged[k] = Math.max(local[k] || 0, remote[k] || 0); });
+      safeSet(STORAGE_KEYS.counters, JSON.stringify(merged));
+    } catch (e) { console.warn('Pull user_data:', e); }
   }
 
   /* ============================================================
@@ -352,7 +407,8 @@
   }
 
   function saveArticles(list) {
-    localStorage.setItem(STORAGE_KEYS.articles, JSON.stringify(list.slice(0, 200)));
+    safeSet(STORAGE_KEYS.articles, JSON.stringify(list.slice(0, 200)));
+    pushUserData();
   }
 
   function addArticle(designation, qty, price) {
@@ -399,7 +455,8 @@
   }
 
   function saveClients(list) {
-    localStorage.setItem(STORAGE_KEYS.clients, JSON.stringify(list));
+    safeSet(STORAGE_KEYS.clients, JSON.stringify(list));
+    pushUserData();
   }
 
   function saveCurrentClient() {
@@ -563,7 +620,8 @@
     const key  = `${mode}-${year}`;
     const next = (counters[key] || 0) + 1;
     counters[key] = next;
-    localStorage.setItem(STORAGE_KEYS.counters, JSON.stringify(counters));
+    safeSet(STORAGE_KEYS.counters, JSON.stringify(counters));
+    pushUserData();
     return `${prefix}${year}-${String(next).padStart(4, '0')}`;
   }
 
@@ -955,7 +1013,7 @@
       if (cell) cell.textContent = fmt(lt);
     }
 
-    const curr        = state.settings?.defaultCurrency || 'CFA';
+    const curr        = $('#currency')?.value || state.settings?.defaultCurrency || 'CFA';
     const discountOn  = $('#discountEnabled')?.checked || false;
     const discountRate = discountOn ? num($('#discountRate')?.value) : 0;
     const discount    = subtotal * discountRate / 100;
@@ -983,10 +1041,21 @@
     set('totalTax',      tax);
     set('grandTotal',    total);
 
+    const depOn   = $('#depositEnabled')?.checked || false;
+    const depRate = depOn ? Math.min(100, num($('#depositRate')?.value)) : 0;
+    const deposit = total * depRate / 100;
+    const depBox = $('#depositInputContainer'); if (depBox) depBox.style.display = depOn ? 'flex' : 'none';
+    const depRow = $('#depositRow');            if (depRow) depRow.style.display = depOn ? '' : 'none';
+    const depRem = $('#depositRemainRow');      if (depRem) depRem.style.display = depOn ? '' : 'none';
+    if ($('#depositRateDisplay')) $('#depositRateDisplay').textContent = depRate;
+    set('depositAmount', deposit);
+    set('depositRemain', total - deposit);
+
     if ($('#bannerGrandTotal')) $('#bannerGrandTotal').textContent = `${fmt(total)} ${curr}`;
     if ($('#bannerDocNumber')) $('#bannerDocNumber').textContent = $('#docNumber')?.value || '—';
 
     $$('.curr').forEach(el => { el.textContent = curr; });
+    renderPreview();
   }
 
   /* ============================================================
@@ -1018,6 +1087,8 @@
       vatRate:      num($('#vatRate')?.value, 0),
       discountEnabled: $('#discountEnabled')?.checked || false,
       discountRate:    num($('#discountRate')?.value, 0),
+      depositEnabled:  $('#depositEnabled')?.checked || false,
+      depositRate:     num($('#depositRate')?.value, 0),
       notes:        $('#docNotes')?.value     || '',
       placeOfIssue: $('#placeOfIssue')?.value || '',
       signatoryName: $('#signatoryName')?.value || '',
@@ -1076,6 +1147,8 @@
     const vr = $('#vatRate');         if (vr) vr.value    = data.vatRate ?? 18;
     const de = $('#discountEnabled'); if (de) de.checked  = data.discountEnabled || false;
     const dr = $('#discountRate');    if (dr) dr.value    = data.discountRate ?? 0;
+    const dpe = $('#depositEnabled'); if (dpe) dpe.checked = data.depositEnabled || false;
+    const dpr = $('#depositRate');    if (dpr) dpr.value   = data.depositRate ?? 30;
 
     const lp = $('#logoPreview'), lph = $('#logoPlaceholder');
     if (data.logo && lp && lph) { lp.src = data.logo; lp.style.display = 'block'; lph.style.display = 'none'; }
@@ -1109,10 +1182,29 @@
      SAUVEGARDE BROUILLON
      ============================================================ */
   function saveDraft() {
-    localStorage.setItem(STORAGE_KEYS.draft, JSON.stringify(collectData()));
+    safeSet(STORAGE_KEYS.draft, JSON.stringify(collectData()));
+  }
+
+  function renderPreview() {
+    const el = $('#a4Preview'); if (!el) return;
+    const d = collectData(), s = state.settings || {}, curr = d.currency || 'CFA';
+    const sub = d.items.reduce((t, i) => t + i.qty * i.price, 0);
+    const disc = d.discountEnabled ? sub * d.discountRate / 100 : 0;
+    const tax = d.vatEnabled ? (sub - disc) * d.vatRate / 100 : 0;
+    const dep = d.depositEnabled ? (sub - disc + tax) * Math.min(100, d.depositRate) / 100 : 0;
+    const e = escHtml, label = MODES[d.mode]?.label || 'DEVIS';
+    const rows = d.items.map(i => `<tr><td>${e(i.designation) || '—'}</td><td>${fmt(i.qty)}</td><td class="r">${fmt(i.price)}</td><td class="r">${fmt(i.qty * i.price)}</td></tr>`).join('');
+    const ids = [s.ifu && `IFU : ${e(s.ifu)}`, s.rccm && `RCCM : ${e(s.rccm)}`].filter(Boolean).join(' · ');
+    el.innerHTML = `<div class="pv-head"><div>${d.logo ? `<img src="${d.logo}" alt="" style="height:7cqw;margin-bottom:1cqw">` : ''}<div class="pv-co">${e(d.emitter.name) || 'Votre entreprise'}</div><div class="pv-sub">${e([d.emitter.address, d.emitter.tel, d.emitter.email].filter(Boolean).join(' · '))}</div></div><div><div class="pv-title">${label}</div><div class="pv-sub" style="text-align:right">N° ${e(d.docNumber) || '—'}<br>${localDate(d.docDate)}</div></div></div>
+<div class="pv-bar"></div><div class="pv-cli"><small>CLIENT</small><b>${e(d.client.name) || 'Client non renseigné'}</b><div class="pv-sub">${e([d.client.address, d.client.tel, d.client.email].filter(Boolean).join(' · '))}</div></div>
+<table><tr><th>Description</th><th>Qté</th><th style="text-align:right">PU</th><th style="text-align:right">Total HT</th></tr>${rows}</table>
+<div class="pv-tot"><div><span>Total HT</span><span class="r">${fmt(sub)}</span></div>${disc ? `<div><span>Remise (${d.discountRate}%)</span><span class="r">−${fmt(disc)}</span></div>` : ''}${d.vatEnabled ? `<div><span>TVA (${d.vatRate}%)</span><span class="r">${fmt(tax)}</span></div>` : ''}<div class="pv-ttc"><b>Total TTC</b><b class="r">${fmt(sub - disc + tax)} ${e(curr)}</b></div>${dep ? `<div><span>Acompte (${d.depositRate}%)</span><span class="r">${fmt(dep)}</span></div><div><span>Reste à payer</span><span class="r">${fmt(sub - disc + tax - dep)}</span></div>` : ''}</div>
+${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b><br>${e(d.notes)}</div>` : ''}
+<div class="pv-foot"><div class="pv-sig">${d.sigImg ? `<img src="${d.sigImg}" alt="Signature">` : ''}${e(d.signatoryName) || 'Cachet et signature'}</div><span>${ids}</span></div>`;
   }
 
   function scheduleSave() {
+    renderPreview();
     showAutosaveIndicator('saving');
     clearTimeout(state._saveTimer);
     state._saveTimer = setTimeout(() => {
@@ -1160,13 +1252,15 @@
     const vr = $('#vatRate');    if (vr) vr.value = state.settings?.vatRate || 18;
     const de = $('#discountEnabled'); if (de) de.checked = false;
     const dr = $('#discountRate');    if (dr) dr.value = 0;
+    const dpe = $('#depositEnabled'); if (dpe) dpe.checked = false;
+    const dpr = $('#depositRate');    if (dpr) dpr.value = 30;
 
     const sp = $('#sigImgPreview'), sph = $('#sigUploadPlaceholder'), scb = $('#btnClearSig');
     if (sp)  sp.style.display  = 'none';
     if (sph) sph.style.display = 'flex';
     if (scb) scb.style.display = 'none';
 
-    const newNumber = consumeNextNumber(state.mode || 'devis');
+    const newNumber = peekNextNumber(state.mode || 'devis');
     const dn = $('#docNumber'); if (dn) dn.value = newNumber;
 
     const body = $('#itemsBody');
@@ -1191,7 +1285,7 @@
   function duplicateDocument() {
     const data   = collectData();
     data.id      = uid();
-    data.docNumber = consumeNextNumber(data.mode);
+    data.docNumber = peekNextNumber(data.mode);
     data.docDate = todayISO();
     data.docStatus = 'draft';
     data.savedAt = null;
@@ -1214,7 +1308,7 @@
   }
 
   function saveHistory(hist) {
-    localStorage.setItem(historyKey(), JSON.stringify(hist.slice(0, 100)));
+    safeSet(historyKey(), JSON.stringify(hist.slice(0, 100)));
   }
 
   async function archiveDocument() {
@@ -1223,6 +1317,7 @@
     const hist   = getHistory();
     const dupIdx = hist.findIndex(it => it.docNumber === data.docNumber && it.mode === data.mode);
     const isNew  = dupIdx < 0;
+    if (isNew && data.docNumber === peekNextNumber(data.mode)) consumeNextNumber(data.mode);
 
     if (isNew && state.currentUser && state.docCount >= DOC_LIMIT) {
       showLimitModal();
@@ -1235,7 +1330,15 @@
     updateHistoryBadge();
     populateClientDatalist();
 
-    if (state.currentUser) await syncDocumentToSupabase(data, isNew);
+    if (state.currentUser) {
+      const res = await syncDocumentToSupabase(data, isNew);
+      if (res === 'limit') {
+        saveHistory(getHistory().filter(it => !(it.docNumber === data.docNumber && it.mode === data.mode)));
+        updateHistoryBadge();
+        showLimitModal();
+        return;
+      }
+    }
 
     toast('Document sauvegardé ✓', 'success');
   }
@@ -1367,7 +1470,7 @@
     const expiring = hist.filter(d => {
       if (!d.docValidity || d.mode === 'facture') return false;
       const days = daysUntil(d.docValidity);
-      return days !== null && days >= 0 && days <= 7 && d.docStatus !== 'accepted' && d.docStatus !== 'invoiced';
+      return days !== null && days >= 0 && days <= 7 && d.docStatus !== 'accepted' && d.docStatus !== 'invoiced' && d.docStatus !== 'paid';
     });
     if (expiring.length === 0) return;
     const first = expiring[0];
@@ -1391,7 +1494,7 @@
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
       const pw = 210, ml = 15, mr = 15, cw = pw - ml - mr;
-      const curr = state.settings?.defaultCurrency || 'CFA';
+      const curr = $('#currency')?.value || state.settings?.defaultCurrency || 'CFA';
       const mode = MODES[state.mode] || MODES.devis;
       const s = state.settings || {};
       const status = STATUS_LABELS[state.docStatus] || STATUS_LABELS.draft;
@@ -1424,7 +1527,7 @@
 
       SF('bold', 13);
       SC(...BLUE);
-      const cName = s.companyName || $('#emitterName')?.value || 'Votre entreprise';
+      const cName = $('#emitterName')?.value || s.companyName || 'Votre entreprise';
       doc.text(cName, ml + logoW, y + 6);
 
       SF('normal', 7.5);
@@ -1433,11 +1536,12 @@
       if (cSubtitle) doc.text(cSubtitle, ml + logoW, y + 11);
 
       const rightX = pw - mr;
+      const eTel = $('#emitterTel')?.value || s.phone, eMail = $('#emitterEmail')?.value || s.email;
       const coords = [
-        s.phone ? `Tel. ${s.phone}` : '',
-        s.email ? s.email : '',
-        s.website ? s.website : '',
-        [s.address, s.city, s.country].filter(Boolean).join(', ') || ''
+        eTel ? `Tél. ${eTel}` : '',
+        eMail || '',
+        s.website || '',
+        [$('#emitterAddress')?.value || s.address, $('#emitterExtra')?.value || [s.city, s.country].filter(Boolean).join(', ')].filter(Boolean).join(', ')
       ].filter(Boolean);
       let cy = y;
       coords.forEach(line => {
@@ -1462,7 +1566,7 @@
       doc.roundedRect(dateBoxX, y - 12, dateBoxW, 16, 3, 3, 'FD');
       SF('bold', 6.5);
       SC(...GRAY_MD);
-      doc.text('DATE DE CREATION', dateBoxX + 5, y - 6);
+      doc.text('DATE DE CRÉATION', dateBoxX + 5, y - 6);
       SF('bold', 8);
       SC(...BLUE);
       doc.text(localDate($('#docDate')?.value) || new Date().toLocaleDateString('fr-FR'), dateBoxX + 5, y - 1);
@@ -1485,6 +1589,7 @@
         sent:     [59, 130, 246],
         accepted: [21, 128, 61],
         invoiced: [8, 145, 178],
+        paid:     [4, 120, 87],
         refused:  [185, 28, 28],
         expired:  [245, 158, 11]
       };
@@ -1516,10 +1621,10 @@
 
       const c1 = ml + 6, c2 = ml + cw * 0.36, c3 = ml + cw * 0.68;
       const cliItems = [
-        { l: 'SOCIETE',          v: $('#clientName')?.value || 'Client non renseigne', x: c1,  y: y + 6 },
-        { l: 'CONTACT',          v: $('#clientTel')?.value || '',                     x: c2,  y: y + 6 },
+        { l: 'SOCIÉTÉ',          v: $('#clientName')?.value || 'Client non renseigné', x: c1,  y: y + 6 },
+        { l: 'IFU / RCCM',        v: $('#clientSiret')?.value || '',                   x: c2,  y: y + 6 },
         { l: 'EMAIL',            v: $('#clientEmail')?.value || '',                   x: c3,  y: y + 6 },
-        { l: 'TELEPHONE',        v: $('#clientTel')?.value || '',                     x: c1,  y: y + 16 },
+        { l: 'TÉLÉPHONE',        v: $('#clientTel')?.value || '',                     x: c1,  y: y + 16 },
         { l: 'ADRESSE',          v: [$('#clientAddress')?.value, $('#clientExtra')?.value].filter(Boolean).join(', ') || '', x: c2, y: y + 16 },
       ];
       cliItems.forEach(it => {
@@ -1588,6 +1693,7 @@
       });
 
       y = doc.lastAutoTable.finalY + 10;
+      if (y > 245) { doc.addPage(); y = 20; }
 
       // === TOTAUX ===
       const subtotal = tableRows.reduce((s, _, i) => {
@@ -1644,8 +1750,29 @@
       SF('bold', 8); SC(...GRAY_DK);
       doc.text('Total TTC', dx, dyy);
       doc.text(`${fmt(total)} ${curr}`, dx + 55, dyy, { align: 'right' });
+      if ($('#depositEnabled')?.checked) {
+        const dRate = Math.min(100, num($('#depositRate')?.value)), dAmt = total * dRate / 100;
+        dyy += 7; SF('normal', 8); SC(...GRAY_MD);
+        doc.text(`Acompte (${dRate}%)`, dx, dyy);
+        SF('bold', 8); SC(...GRAY_DK); doc.text(`${fmt(dAmt)} ${curr}`, dx + 55, dyy, { align: 'right' });
+        dyy += 7; SF('normal', 8); SC(...GRAY_MD);
+        doc.text('Reste à payer', dx, dyy);
+        SF('bold', 8); SC(...GRAY_DK); doc.text(`${fmt(total - dAmt)} ${curr}`, dx + 55, dyy, { align: 'right' });
+      }
 
       y += 36;
+
+      // === CONDITIONS ===
+      const notesTxt = $('#docNotes')?.value?.trim();
+      if (notesTxt) {
+        if (y > 225) { doc.addPage(); y = 20; }
+        SF('bold', 7); SC(...BLUE); doc.text('CONDITIONS', ml, y);
+        SF('normal', 8); SC(...GRAY_MD);
+        const nl = doc.splitTextToSize(notesTxt, cw);
+        doc.text(nl, ml, y + 5);
+        y += nl.length * 4 + 10;
+      }
+      if (y > 235) { doc.addPage(); y = 20; }
 
       // === SIGNATURE ===
       SF('bold', 7);
@@ -1664,6 +1791,12 @@
         }
         y += 15;
       }
+      if (state.sigImgDataURL) {
+        try {
+          doc.addImage(state.sigImgDataURL, state.sigImgDataURL.startsWith('data:image/png') ? 'PNG' : 'JPEG', ml, y, 40, 16, undefined, 'FAST');
+          y += 18;
+        } catch (_) {}
+      }
       DC(...GRAY_LT, 0.5);
       doc.line(ml, y, ml + 55, y);
       y += 6;
@@ -1671,7 +1804,7 @@
       const place = $('#placeOfIssue')?.value;
       if (place) {
         SF('normal', 8); SC(...GRAY_MD);
-        doc.text(`Fait a ${place}, le ${new Date().toLocaleDateString('fr-FR')}`, ml, y);
+        doc.text(`Fait à ${place}, le ${new Date().toLocaleDateString('fr-FR')}`, ml, y);
       }
 
       // === FOOTER ===
@@ -1694,11 +1827,11 @@
 
       const filename = `${mode.label}_${$('#docNumber')?.value || 'sans-numero'}.pdf`;
       doc.save(filename);
-      toast('PDF genere ✓', 'success');
+      toast('PDF généré ✓', 'success');
 
     } catch (err) {
       console.error('Erreur PDF :', err);
-      toast('Erreur lors de la generation du PDF', 'error');
+      toast('Erreur lors de la génération du PDF', 'error');
     }
   }
 
@@ -1720,15 +1853,23 @@
     const label = $('#dashboardTodayLabel');
     if (label) label.textContent = `Aujourd'hui, ${today}, gardez une lecture immédiate de votre activité.`;
 
-    const devis = hist.filter(d => d.mode === 'devis').length;
-    const factures = hist.filter(d => d.mode === 'facture').length;
-    const revenue = hist.reduce((sum, d) => sum + computeTTC(d), 0);
+    const devisDocs = hist.filter(d => d.mode === 'devis');
+    const devis = devisDocs.length;
+    const invoices = hist.filter(d => d.mode === 'facture');
+    const factures = invoices.length;
     const curr = state.settings?.defaultCurrency || 'CFA';
-    
-    if ($('#kpiTotalDocs')) $('#kpiTotalDocs').textContent = String(hist.length);
-    if ($('#kpiDevis')) $('#kpiDevis').textContent = String(devis);
-    if ($('#kpiFactures')) $('#kpiFactures').textContent = String(factures);
-    if ($('#kpiRevenue')) $('#kpiRevenue').textContent = `${fmt(revenue)} ${curr}`;
+    const depOf = d => d.depositEnabled ? computeTTC(d) * Math.min(100, num(d.depositRate)) / 100 : 0;
+    const collected = invoices.reduce((t, d) => t + (d.docStatus === 'paid' ? computeTTC(d) : depOf(d)), 0);
+    const invTotal = invoices.reduce((t, d) => t + computeTTC(d), 0);
+    const proformasN = hist.filter(d => d.mode === 'proforma').length;
+    const won = devisDocs.filter(d => ['accepted', 'invoiced', 'paid'].includes(d.docStatus)).length;
+    const setTxt = (id, v) => { const el = $('#' + id); if (el) el.textContent = v; };
+    setTxt('kpiCollected', `${fmt(collected)} ${curr}`);
+    setTxt('kpiRemaining', `${fmt(Math.max(0, invTotal - collected))} ${curr}`);
+    setTxt('kpiRemainingSub', `Sur ${factures} facture${factures > 1 ? 's' : ''} émise${factures > 1 ? 's' : ''}`);
+    setTxt('kpiQuotes', String(devis + proformasN));
+    setTxt('kpiQuotesSub', `${devis} devis · ${proformasN} pro forma`);
+    setTxt('kpiConversion', `${devis ? Math.round(won / devis * 100) : 0}%`);
 
     // Graphique CA
     const monthMap = new Map();
@@ -1832,6 +1973,8 @@
     $('#discountEnabled')?.addEventListener('change', () => { recalculate(); scheduleSave(); });
     $('#vatRate')?.addEventListener('input',          () => { recalculate(); scheduleSave(); });
     $('#discountRate')?.addEventListener('input',     () => { recalculate(); scheduleSave(); });
+    $('#depositEnabled')?.addEventListener('change',  () => { recalculate(); scheduleSave(); });
+    $('#depositRate')?.addEventListener('input',      () => { recalculate(); scheduleSave(); });
 
     // All inputs → autosave
     const allInputs = [
@@ -1847,15 +1990,14 @@
     $('#logoUpload')?.addEventListener('change', e => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = ev => {
+      readImage(file).then(dataUrl => {
+        const ev = { target: { result: dataUrl } };
         state.logoDataURL = ev.target.result;
         const lp = $('#logoPreview'), lph = $('#logoPlaceholder');
         if (lp)  { lp.src = ev.target.result; lp.style.display = 'block'; }
         if (lph) lph.style.display = 'none';
         scheduleSave();
-      };
-      reader.readAsDataURL(file);
+      });
       e.target.value = '';
     });
 
@@ -1865,16 +2007,15 @@
     $('#sigImgUpload')?.addEventListener('change', e => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = ev => {
+      readImage(file).then(dataUrl => {
+        const ev = { target: { result: dataUrl } };
         state.sigImgDataURL = ev.target.result;
         const sp = $('#sigImgPreview'), sph = $('#sigUploadPlaceholder'), scb = $('#btnClearSig');
         if (sp) { sp.src = ev.target.result; sp.style.display = 'block'; }
         if (sph) sph.style.display = 'none';
         if (scb) scb.style.display = 'flex';
         scheduleSave();
-      };
-      reader.readAsDataURL(file);
+      });
       e.target.value = '';
     });
     $('#btnClearSig')?.addEventListener('click', () => {
@@ -2041,7 +2182,7 @@
         mode: data.mode, 
         doc_number: data.docNumber, 
         doc_date: data.docDate || null, 
-        doc_status: data.docStatus || 'draft', 
+        status: data.docStatus || 'draft', 
         client_name: data.client?.name || '', 
         total_ttc: computeTTC(data), 
         data 
@@ -2049,6 +2190,7 @@
       if (isNew) {
         const { error } = await supabase.from('documents').insert(payload);
         if (!error) { state.docCount++; updateCounterBadge(); }
+        else if (/doc_limit_reached/.test(error.message || '')) return 'limit';
       } else {
         await supabase.from('documents').update({ ...payload, updated_at: new Date().toISOString() })
           .eq('user_id', state.currentUser.id)
@@ -2223,7 +2365,7 @@
     if (sdc) sdc.style.display = 'none';
   }
 
-  function showApp() {
+  async function showApp() {
     const o = $('#authOverlay'); if (o) o.style.display = 'none';
 
     const su = $('#sidebarUser'); if (su) su.style.display = 'flex';
@@ -2234,11 +2376,11 @@
     const suaEl = $('#sidebarUserAvatar'); if (suaEl) suaEl.textContent = email.charAt(0).toUpperCase();
 
     loadDocCountFromSupabase();
-    loadHistoryFromSupabase();
+    loadHistoryFromSupabase().then(() => { renderDashboard(); populateClientDatalist(); });
 
-    // Charger les paramètres
+    await pullUserData();
     state.settings = loadSettings();
-    
+
     applySettingsToEditor();
     loadDraft();
     recalculate();

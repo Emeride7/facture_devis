@@ -1,0 +1,69 @@
+/* ProGestion V4 — thème émeraude (chargé après style.css) */
+:root{--primary:#047857;--primary-light:#059669;--secondary:#047857;--accent:#ecfdf5;--accent-dark:#d1fae5;--border:#e2e8f0;--text-light:#64748b;--text-dark:#0f172a;--shadow-card:none;--shadow:0 2px 8px rgba(15,23,42,.06);--radius:12px;--radius-sm:8px}
+body{font-family:'DM Sans',sans-serif;background:#f8fafc}
+h1,h2,h3,.sidebar-brand-text,.doc-title-display,.auth-title{font-family:'Plus Jakarta Sans',sans-serif}
+.kpi-card strong,.hc-amount,.amount-cell,.line-total-cell,.hc-number,.item-input.num,.totals-highlight strong{font-family:'IBM Plex Mono',monospace;font-variant-numeric:tabular-nums}
+.main-area,.page-scroll{background:#f8fafc}
+/* Sidebar claire */
+.sidebar{background:#fff;color:#334155;box-shadow:none;border-right:1px solid var(--border)}
+.sidebar-header,.sidebar-user,.sidebar-bottom{border-color:var(--border)}
+.sidebar-brand-mark{background:var(--primary);color:#fff}
+.sidebar-brand-subtitle{opacity:1;color:#64748b}
+.sidebar-toggle{background:#f1f5f9;color:#475569}.sidebar-toggle:hover{background:#e2e8f0}
+.sidebar-user-avatar{background:var(--accent);color:var(--primary)}
+.sidebar-user-storage,.sidebar-counter-card{background:#f8fafc}
+.sidebar-storage-label,.sidebar-counter-text{color:#64748b}.sidebar-storage-label strong,.sidebar-counter-text strong{color:#0f172a}
+.sidebar-counter-pill{background:#e2e8f0;color:#334155}
+.sidebar-nav-label{opacity:1;color:#94a3b8}
+.sidebar-nav-item{color:#475569}
+.sidebar-nav-item:hover{background:#f1f5f9;color:#0f172a;transform:none}
+.sidebar-nav-item.active{background:var(--accent);color:var(--primary);font-weight:600;box-shadow:none}
+.sidebar-logout{color:#b91c1c}.sidebar-logout:hover{background:#fef2f2;color:#b91c1c}
+/* Cartes plates */
+.section-card,.history-card,.client-card,.settings-card,.dashboard-card,.kpi-card,.dashboard-hero,.editor-banner,.history-filters{box-shadow:none;border-color:var(--border)}
+.topbar{box-shadow:none}
+/* En-tête document clair */
+.document-header{background:#f8fafc;color:#0f172a;border:1px solid var(--border)}
+.header-input,.ref-input{background:#fff;color:#0f172a;border:1px solid #cbd5e1}
+.header-input::placeholder,.ref-input::placeholder{color:#94a3b8}
+.header-input:focus,.ref-input:focus{background:#fff;border-color:var(--primary);outline:2px solid rgba(4,120,87,.25)}
+.logo-placeholder{background:#fff;border-color:#cbd5e1;color:#64748b}.logo-placeholder:hover{background:var(--accent)}
+.doc-title-display{color:var(--primary)}
+.info-row>label,.ref-field label{color:#64748b;opacity:1}
+.items-table thead tr{background:#f1f5f9;color:#475569}
+.totals-highlight{background:#0f172a}
+.btn-top,.btn-add-row,.btn-client-book{min-height:44px}
+.btn-client-book{background:var(--primary)}
+.auth-overlay{background:linear-gradient(135deg,#022c22,#047857)}
+.auth-logo{background:var(--primary)}
+.chart-bar-fill{background:var(--primary);box-shadow:none}
+.kpi-card strong{font-size:1.4rem}
+/* Éditeur + aperçu A4 */
+.a4-card{padding:1rem}
+.a4-label{font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-light);margin-bottom:.5rem}
+.a4{container-type:inline-size;width:100%;aspect-ratio:210/297;background:#fff;border:1px solid var(--border);border-radius:4px;box-shadow:0 8px 24px rgba(15,23,42,.08)}
+.pv{font-size:2.4cqw;padding:7cqw;display:flex;flex-direction:column;min-height:100%;color:#0f172a;line-height:1.4}
+.pv-head{display:flex;justify-content:space-between;gap:3cqw}
+.pv-co{font:800 1.5em 'Plus Jakarta Sans',sans-serif;color:var(--primary)}
+.pv-sub{color:#64748b}.pv-title{font:800 2.4em 'Plus Jakarta Sans',sans-serif;text-align:right}
+.pv-bar{height:.35em;width:5cqw;background:var(--primary);margin:2cqw 0}
+.pv-cli{background:#f8fafc;border:1px solid var(--border);border-radius:1cqw;padding:2cqw}
+.pv-cli small{display:block;font-size:.8em;font-weight:700;letter-spacing:.06em;color:#64748b}
+.pv table{width:100%;border-collapse:collapse;margin-top:3cqw}
+.pv th{background:var(--primary);color:#fff;text-align:left;padding:1cqw;font-size:.9em}
+.pv td{padding:1cqw;border-bottom:1px solid var(--border)}
+.pv .r{text-align:right;font-family:'IBM Plex Mono',monospace}
+.pv-tot{margin:3cqw 0 0 auto;width:48%;display:flex;flex-direction:column;gap:.8cqw}
+.pv-tot div{display:flex;justify-content:space-between}
+.pv-ttc{background:#0f172a;color:#fff;border-radius:1cqw;padding:1.6cqw}
+.pv-foot{margin-top:auto;padding-top:4cqw;display:flex;justify-content:space-between;align-items:flex-end;color:#64748b;font-size:.85em}
+.pv-sig{width:30%;border-top:1px solid #94a3b8;padding-top:.6cqw}.pv-sig img{max-width:100%;max-height:7cqw;display:block}
+@media(min-width:1400px){.editor-grid{grid-template-columns:minmax(0,1fr) 520px}}
+@media(max-width:1200px){.a4-card{order:99}}
+@media(max-width:1024px){.page-scroll{padding:.75rem .75rem calc(var(--mobile-nav-h) + 1rem)}.topbar-actions .btn-top{min-width:44px;justify-content:center}.view-header{flex-direction:column;align-items:stretch}.dashboard-hero-actions{width:100%}.hero-action{flex:1;justify-content:center;min-height:44px}.mbn-item{min-width:44px;min-height:44px}}
+@media(max-width:480px){.editor-banner-metrics{flex-wrap:wrap}.ref-grid{grid-template-columns:1fr}.auth-card{padding:1.25rem}}
+/* Statut Payée + KPI paiement */
+.status-paid{background:#ecfdf5;color:#047857}
+.doc-status-select[data-val="paid"]{border-color:var(--primary);color:var(--primary)}
+.kpi-card small{color:#64748b}
+@media(max-width:480px){.kpi-card strong{font-size:1.15rem}}
