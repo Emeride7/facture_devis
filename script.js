@@ -43,6 +43,9 @@
      CONSTANTES
      ============================================================ */
   const DOC_LIMIT  = 10;
+  // ⚠️ KkiaPay : mettez ici votre CLÉ PUBLIQUE (tableau de bord KkiaPay › Clés API). Sandbox = tests sans argent réel.
+  const KKIAPAY_KEY     = 'b74e87b5ab7bd6a08d0b4f9429a9c1cf6e6a6ae4';
+  const KKIAPAY_SANDBOX = true;
   const WA_NUMBER  = '22968908277';
   const MAX_UNDO   = 25;
 
@@ -222,6 +225,8 @@
     set('#emitterExtra', `${s.city || ''} ${s.country || ''}`.trim());
     set('#emitterTel', s.phone);
     set('#emitterEmail', s.email);
+    set('#signatoryName', [s.managerFirstname, s.managerName].filter(Boolean).join(' '));
+    set('#placeOfIssue', s.city);
     if (!onlyEmpty) { set('#currency', s.defaultCurrency || 'CFA'); set('#vatRate', s.vatRate || 18); }
     
     if (s.logo && !(onlyEmpty && state.logoDataURL)) {
@@ -239,7 +244,7 @@
       if (scb) scb.style.display = 'flex';
     }
     
-    if (s.paymentTerms && !onlyEmpty) set('#docNotes', s.paymentTerms + (s.generalTerms ? '\n\n' + s.generalTerms : ''));
+    if (s.paymentTerms && !($('#docNotes')?.value && onlyEmpty)) set('#docNotes', s.paymentTerms + (s.generalTerms ? '\n\n' + s.generalTerms : ''));
   }
 
   function populateSettingsPanel() {
@@ -1218,7 +1223,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   function loadDraft() {
     const raw = localStorage.getItem(STORAGE_KEYS.draft);
     if (!raw) { resetToNew(); return; }
-    try   { applyData(JSON.parse(raw)); }
+    try   { applyData(JSON.parse(raw)); applySettingsToEditor(true); }
     catch { resetToNew(); }
   }
 
@@ -1332,6 +1337,10 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
 
     if (state.currentUser) {
       const res = await syncDocumentToSupabase(data, isNew);
+      if (res === 'inactive') {
+        saveHistory(getHistory().filter(it => !(it.docNumber === data.docNumber && it.mode === data.mode)));
+        updateHistoryBadge(); refreshAccess(); return;
+      }
       if (res === 'limit') {
         saveHistory(getHistory().filter(it => !(it.docNumber === data.docNumber && it.mode === data.mode)));
         updateHistoryBadge();
@@ -2198,6 +2207,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
         const { error } = await supabase.from('documents').insert(payload);
         if (!error) { state.docCount++; updateCounterBadge(); }
         else if (/doc_limit_reached/.test(error.message || '')) return 'limit';
+        else if (/account_not_active/.test(error.message || '')) return 'inactive';
       } else {
         await supabase.from('documents').update({ ...payload, updated_at: new Date().toISOString() })
           .eq('user_id', state.currentUser.id)
@@ -2217,7 +2227,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     } catch (e) { console.error('Count:', e); }
     try {
       const { data: us } = await supabase.from('user_settings').select('doc_limit').eq('user_id', state.currentUser.id).maybeSingle();
-      if (us && us.doc_limit) state.docLimit = us.doc_limit;
+      if (us && us.doc_limit && !state.access?.admin) state.docLimit = us.doc_limit;
     } catch (e) { /* limite par défaut */ }
     updateCounterBadge();
   }
@@ -2323,7 +2333,11 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       setAuthLoading('btnRegister', false);
       if (error) { showAuthError('registerError', error.message); return; }
       if (signData?.session) { /* onAuthStateChange handles it */ }
-      else { toast('Compte créé ! Vérifiez votre email.', 'success', 5000); $('#tabLogin')?.click(); }
+      else {
+        $('#tabLogin')?.click();
+        const n = $('#authNotice');
+        if (n) { n.innerHTML = '✅ <strong>Compte créé.</strong><br>⚠️ <strong>Étape obligatoire :</strong> confirmez votre email, puis connectez-vous.<br>🔒 Votre accès ne sera activé qu\'après <strong>paiement KkiaPay</strong> ou <strong>validation par l\'administrateur</strong>.'; n.style.display = 'block'; }
+      }
     });
 
     $('#btnLogout')?.addEventListener('click', async () => {
@@ -2335,6 +2349,14 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     $('#btnRedeem')?.addEventListener('click', () => redeemCode('#redeemInput'));
     $('#btnRedeemSettings')?.addEventListener('click', () => redeemCode('#redeemInputSettings'));
     $('#btnGenCode')?.addEventListener('click', generateCode);
+    $('#btnCreateUser')?.addEventListener('click', createUserAccount);
+    $('#usersList')?.addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b) userAction(b); });
+    $('#gatePacks')?.addEventListener('click', e => { const b = e.target.closest('.gate-pack'); if (b) { const c = $('#gateCustom'); if (c) c.value = ''; selectPack(Number(b.dataset.amount)); } });
+    $('#gateCustom')?.addEventListener('input', () => selectPack(0));
+    $('#btnGatePay')?.addEventListener('click', payWithKkiapay);
+    $('#btnGateRefresh')?.addEventListener('click', () => refreshAccess(false));
+    $('#btnGateLogout')?.addEventListener('click', async () => { await supabase.auth.signOut(); });
+    $('#btnGateRedeem')?.addEventListener('click', () => redeemCode('#gateCode'));
     ['#redeemInput', '#redeemInputSettings'].forEach(id => $(id)?.addEventListener('keydown', e => { if (e.key === 'Enter') redeemCode(id); }));
   }
 
@@ -2365,6 +2387,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       state.docLimit = data; updateCounterBadge();
       if (el) el.value = '';
       $('#limitOverlay').style.display = 'none';
+      if ($('#accessGate')?.style.display === 'flex') { hideGate(); showApp(); }
       toast(`Code activé : limite portée à ${fmt(data)} documents ✓`, 'success', 4500);
     } catch (e) {
       toast(/invalid_code/.test(e?.message || '') ? 'Code invalide ou déjà utilisé' : 'Activation impossible, réessayez', 'error', 4000);
@@ -2376,7 +2399,12 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       const { data } = await supabase.rpc('is_admin');
       const card = $('#adminCodesCard');
       if (card) card.style.display = data === true ? '' : 'none';
-      if (data === true) loadCodes();
+      const uc = $('#adminUsersCard'); if (uc) uc.style.display = data === true ? '' : 'none';
+      if (data === true) {
+        loadCodes();
+        const pend = await loadUsers();
+        if (pend) toast(`${pend} compte${pend > 1 ? 's' : ''} en attente de validation (Mon entreprise › Administration)`, 'warning', 9000);
+      }
     } catch (_) { /* pas admin */ }
   }
 
@@ -2410,6 +2438,139 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   /* ============================================================
      AUTH STATE
      ============================================================ */
+  /* ============================================================
+     ACCÈS : validation du compte, paiement KkiaPay, administration
+     ============================================================ */
+  let _gatePoll = null, _gateAmount = 0;
+
+  async function fetchAccess() {
+    try {
+      const { data, error } = await supabase.rpc('my_access');
+      if (error || !data) return null;
+      state.access = data; return data;
+    } catch (_) { return null; }
+  }
+
+  function hideGate() {
+    clearInterval(_gatePoll); _gatePoll = null;
+    const g = $('#accessGate'); if (g) g.style.display = 'none';
+  }
+
+  function showGate(acc) {
+    const g = $('#accessGate'); if (!g) return;
+    const st = acc?.banned ? 'banned' : (acc?.status || 'error');
+    const T = {
+      pending:  ['Compte en attente de validation', "Vous ne pouvez pas utiliser ProGestion tant que votre accès n'est pas activé. Payez avec KkiaPay pour un accès immédiat, ou attendez la validation de l'administrateur."],
+      rejected: ['Accès refusé', "L'administrateur n'a pas validé votre compte. Vous pouvez activer votre accès par paiement ou le contacter."],
+      banned:   ['Compte suspendu', "Votre compte est suspendu. Contactez l'administrateur."],
+      error:    ['Vérification impossible', 'Impossible de vérifier votre accès. Vérifiez votre connexion puis réessayez.']
+    }[st] || [];
+    $('#gateTitle').textContent = T[0]; $('#gateMsg').textContent = T[1];
+    const pay = $('#gatePayBox'); if (pay) pay.style.display = (st === 'banned' || st === 'error') ? 'none' : '';
+    g.style.display = 'flex';
+    $('#gateStatus').textContent = '';
+    clearInterval(_gatePoll);
+    _gatePoll = setInterval(() => refreshAccess(true), 20000);
+    const pending = localStorage.getItem('pg_pending_tx');
+    if (pending) verifyPayment(pending);
+  }
+
+  async function refreshAccess(silent = false) {
+    const acc = await fetchAccess();
+    if (acc && !acc.banned && (acc.status === 'active' || acc.admin)) { hideGate(); showApp(); return; }
+    if (!silent) $('#gateStatus').textContent = acc ? 'Votre compte est toujours en attente. Payez ou patientez pour la validation.' : 'Vérification impossible, réessayez.';
+  }
+
+  function selectPack(amount) {
+    _gateAmount = amount;
+    $$('.gate-pack').forEach(b => b.classList.toggle('on', Number(b.dataset.amount) === amount));
+    const lbl = $('#gatePayLabel'); if (lbl) lbl.textContent = amount ? `Payer ${fmt(amount)} F avec KkiaPay` : 'Payer avec KkiaPay';
+  }
+
+  function payWithKkiapay() {
+    const custom = parseInt($('#gateCustom')?.value, 10);
+    const amount = custom || _gateAmount;
+    if (!amount || amount < 1000 || amount % 1000 !== 0) { $('#gateStatus').textContent = 'Choisissez une formule ou un montant multiple de 1 000 F.'; return; }
+    if (typeof window.openKkiapayWidget !== 'function') { $('#gateStatus').textContent = 'Module de paiement indisponible. Vérifiez votre connexion.'; return; }
+    if (!KKIAPAY_KEY || KKIAPAY_KEY.startsWith('VOTRE')) { $('#gateStatus').textContent = "Paiement non configuré : l'administrateur doit renseigner la clé KkiaPay."; return; }
+    if (!window._kkiaBound && typeof window.addSuccessListener === 'function') {
+      window.addSuccessListener(r => { if (r?.transactionId) { safeSet('pg_pending_tx', r.transactionId); try { window.closeKkiapayWidget?.(); } catch (_) {} verifyPayment(r.transactionId); } });
+      window._kkiaBound = true;
+    }
+    window.openKkiapayWidget({ amount, key: KKIAPAY_KEY, sandbox: KKIAPAY_SANDBOX, email: state.currentUser?.email || '', theme: '#047857', position: 'center', reason: `ProGestion - ${amount / 100} documents` });
+  }
+
+  async function verifyPayment(txId) {
+    const st = $('#gateStatus'); if (st) st.textContent = 'Vérification du paiement…';
+    try {
+      const { data, error } = await supabase.functions.invoke('kkiapay-verify', { body: { transactionId: txId } });
+      let msg = data?.error;
+      if (error && !msg) { try { msg = (await error.context?.json?.())?.error; } catch (_) {} }
+      if (msg === 'tx_already_used') { localStorage.removeItem('pg_pending_tx'); await refreshAccess(); return; }
+      if (error || !data?.ok) throw new Error(msg || error?.message || 'Échec');
+      localStorage.removeItem('pg_pending_tx');
+      toast(`Paiement confirmé : +${data.docs} documents ✓`, 'success', 5000);
+      hideGate(); showApp();
+    } catch (e) {
+      if (st) st.textContent = `Paiement reçu mais non encore confirmé (${e.message}). Cliquez sur « Vérifier mon statut » dans un instant. Référence : ${txId}`;
+    }
+  }
+
+  function badge(u) {
+    if (u.is_admin) return '<span class="u-badge adm">Admin</span>';
+    return { pending: '<span class="u-badge pen">En attente</span>', active: '<span class="u-badge act">Actif</span>', rejected: '<span class="u-badge rej">Refusé</span>' }[u.access_status] || '';
+  }
+
+  async function loadUsers() {
+    const box = $('#usersList'); if (!box) return;
+    try {
+      const { data, error } = await supabase.rpc('admin_list_users');
+      if (error) throw error;
+      const list = data || [], pend = list.filter(u => u.access_status === 'pending').length;
+      const pb = $('#pendingBadge'); if (pb) { pb.textContent = `${pend} en attente`; pb.style.display = pend ? '' : 'none'; }
+      box.innerHTML = list.map(u => `<div class="user-row"><div class="user-main"><strong>${escHtml(u.email)}</strong> ${badge(u)}<small>${u.docs_count} / ${u.doc_limit} documents · inscrit le ${new Date(u.created_at).toLocaleDateString('fr-FR')}</small></div><div class="user-actions">${u.is_admin ? '' : [
+        u.access_status !== 'active' ? `<button type="button" data-act="approve" data-id="${u.user_id}">Valider</button>` : `<button type="button" data-act="docs" data-id="${u.user_id}">+ Documents</button>`,
+        u.access_status === 'active' ? `<button type="button" data-act="reject" data-id="${u.user_id}">Suspendre</button>` : (u.access_status === 'pending' ? `<button type="button" data-act="reject" data-id="${u.user_id}">Refuser</button>` : ''),
+        `<button type="button" class="danger" data-act="delete" data-id="${u.user_id}" data-email="${escHtml(u.email)}">Retirer</button>`].join('')}</div></div>`).join('') || '<p class="code-hint">Aucun utilisateur.</p>';
+      return pend;
+    } catch (e) { box.innerHTML = '<p class="code-hint">Liste indisponible.</p>'; return 0; }
+  }
+
+  async function userAction(btn) {
+    const id = btn.dataset.id, act = btn.dataset.act;
+    try {
+      let r;
+      if (act === 'approve' || act === 'docs') {
+        const n = parseInt(prompt(act === 'approve' ? 'Nombre de documents à accorder ?' : 'Documents à ajouter (négatif pour retirer) ?', '10'), 10);
+        if (!Number.isFinite(n)) return;
+        r = await supabase.rpc('admin_update_user', { p_user: id, p_status: act === 'approve' ? 'active' : null, p_add_docs: n });
+      } else if (act === 'reject') {
+        if (!confirm('Bloquer l\'accès de cet utilisateur ?')) return;
+        r = await supabase.rpc('admin_update_user', { p_user: id, p_status: 'rejected', p_add_docs: 0 });
+      } else if (act === 'delete') {
+        if (!confirm(`Retirer définitivement ${btn.dataset.email} et tous ses documents ?`)) return;
+        r = await supabase.rpc('admin_delete_user', { p_user: id });
+      }
+      if (r?.error) throw r.error;
+      toast('Modification enregistrée ✓', 'success'); loadUsers();
+    } catch (e) { toast('Action impossible : ' + (e.message || 'erreur'), 'error', 4000); }
+  }
+
+  async function createUserAccount() {
+    const email = ($('#newUserEmail')?.value || '').trim(), password = $('#newUserPass')?.value || '';
+    const docs = parseInt($('#newUserDocs')?.value, 10);
+    if (!email || password.length < 8) { toast('Email et mot de passe (8 caractères min.) requis', 'error'); return; }
+    try {
+      const { data, error } = await supabase.functions.invoke('create-user', { body: { email, password, docs: Number.isFinite(docs) ? docs : 10 } });
+      let msg = data?.error;
+      if (error && !msg) { try { msg = (await error.context?.json?.())?.error; } catch (_) {} }
+      if (error || !data?.ok) throw new Error(msg || error?.message || 'Échec');
+      toast(`Compte créé pour ${email} ✓`, 'success', 4000);
+      ['#newUserEmail', '#newUserPass'].forEach(i => { const el = $(i); if (el) el.value = ''; });
+      loadUsers();
+    } catch (e) { toast('Création impossible : ' + e.message, 'error', 5000); }
+  }
+
   function onAuthStateChange(session) {
     if (session?.user) {
       state.currentUser = session.user;
@@ -2417,6 +2578,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     } else {
       state.currentUser = null;
       state.docCount = 0;
+      hideGate();
       showAuthModal();
     }
   }
@@ -2430,6 +2592,13 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   }
 
   async function showApp() {
+    const acc = await fetchAccess();
+    if (!acc || acc.banned || (acc.status !== 'active' && !acc.admin)) {
+      const a = $('#authOverlay'); if (a) a.style.display = 'none';
+      showGate(acc); return;
+    }
+    hideGate();
+    state.docLimit = acc.admin ? 100000 : (acc.doc_limit || 0);
     const o = $('#authOverlay'); if (o) o.style.display = 'none';
 
     const su = $('#sidebarUser'); if (su) su.style.display = 'flex';
