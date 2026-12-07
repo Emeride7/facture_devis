@@ -84,6 +84,7 @@
     draggedRow:    null,
     currentUser:   null,
     docCount:      0,
+    docLimit: DOC_LIMIT,
     currentView:   'editor',
     undoStack:     [],
     redoStack:     [],
@@ -1317,12 +1318,11 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     const hist   = getHistory();
     const dupIdx = hist.findIndex(it => it.docNumber === data.docNumber && it.mode === data.mode);
     const isNew  = dupIdx < 0;
-    if (isNew && data.docNumber === peekNextNumber(data.mode)) consumeNextNumber(data.mode);
-
-    if (isNew && state.currentUser && state.docCount >= DOC_LIMIT) {
+    if (isNew && state.currentUser && state.docCount >= state.docLimit) {
       showLimitModal();
       return;
     }
+    if (isNew && data.docNumber === peekNextNumber(data.mode)) consumeNextNumber(data.mode);
 
     if (dupIdx >= 0) { hist[dupIdx] = data; }
     else             { hist.unshift(data); }
@@ -1486,7 +1486,14 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   /* ============================================================
      EXPORT PDF — PREMIUM
      ============================================================ */
+  function isOverLimit() {
+    if (!state.currentUser || state.docCount < state.docLimit) return false;
+    const d = collectData();
+    return !getHistory().some(it => it.docNumber === d.docNumber && it.mode === d.mode);
+  }
+
   function exportPDF() {
+    if (isOverLimit()) { showLimitModal(); return; }
     const body = $('#itemsBody');
     if (!body || body.rows.length === 0) { toast('Ajoutez au moins une ligne', 'error'); return; }
 
@@ -2207,8 +2214,12 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
         .select('*', { count: 'exact', head: true })
         .eq('user_id', state.currentUser.id);
       state.docCount = count || 0;
-      updateCounterBadge();
     } catch (e) { console.error('Count:', e); }
+    try {
+      const { data: us } = await supabase.from('user_settings').select('doc_limit').eq('user_id', state.currentUser.id).maybeSingle();
+      if (us && us.doc_limit) state.docLimit = us.doc_limit;
+    } catch (e) { /* limite par défaut */ }
+    updateCounterBadge();
   }
 
   async function loadHistoryFromSupabase() {
@@ -2239,14 +2250,14 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   }
 
   function updateCounterBadge() {
-    const pct = Math.min(100, (state.docCount / DOC_LIMIT) * 100);
+    const pct = Math.min(100, (state.docCount / state.docLimit) * 100);
     const bar  = $('#sdcBar');
     const lbl  = $('#sdcLabel');
     if (bar) { 
       bar.style.width = `${pct}%`; 
       bar.style.background = pct >= 100 ? 'var(--danger)' : pct >= 70 ? 'var(--warning)' : 'var(--success)'; 
     }
-    if (lbl) lbl.textContent = `${state.docCount} / ${DOC_LIMIT} documents`;
+    if (lbl) lbl.textContent = `${state.docCount} / ${state.docLimit} documents`;
   }
 
   /* ============================================================
@@ -2341,7 +2352,10 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     const el = $('#' + elId); if (el) { el.textContent = ''; el.classList.remove('visible'); }
   }
 
-  function showLimitModal() { $('#limitOverlay').style.display = 'flex'; }
+  function showLimitModal() {
+    const c = $('#limitCount'); if (c) c.textContent = `${state.docLimit} documents`;
+    $('#limitOverlay').style.display = 'flex';
+  }
 
   /* ============================================================
      AUTH STATE
