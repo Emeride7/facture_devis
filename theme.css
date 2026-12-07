@@ -67,3 +67,9 @@ h1,h2,h3,.sidebar-brand-text,.doc-title-display,.auth-title{font-family:'Plus Ja
 .doc-status-select[data-val="paid"]{border-color:var(--primary);color:var(--primary)}
 .kpi-card small{color:#64748b}
 @media(max-width:480px){.kpi-card strong{font-size:1.15rem}}
+/* Codes d'accès */
+.code-box{margin:1rem 0 .5rem;text-align:left}.code-box label{display:block;font-size:.8rem;font-weight:600;color:#475569;margin-bottom:.4rem}
+.code-row{display:flex;gap:.5rem;flex-wrap:wrap}.code-row input{flex:1 1 160px;min-height:44px;padding:.6rem .8rem;border:1px solid #cbd5e1;border-radius:8px;font:500 .9rem 'IBM Plex Mono',monospace;text-transform:uppercase}
+.code-row input[type=text]#genNote{text-transform:none;font-family:'DM Sans',sans-serif}.code-row .btn-settings-save{min-height:44px}
+.code-hint{font-size:.82rem;color:#64748b;margin:.25rem 0 .75rem}.code-result{margin:.75rem 0;font-size:.9rem}.code-result code,.code-item code{font-family:'IBM Plex Mono',monospace;font-weight:600;background:#ecfdf5;color:#047857;padding:2px 8px;border-radius:6px}
+.codes-list{display:flex;flex-direction:column;gap:.4rem;margin-top:.5rem}.code-item{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;font-size:.82rem;padding:.5rem 0;border-top:1px solid #f1f5f9}.code-item em{margin-left:auto;font-style:normal;font-weight:600}.code-item em.free{color:#047857}.code-item em.used{color:#64748b}

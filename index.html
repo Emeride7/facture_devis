@@ -688,6 +688,28 @@
               </div>
             </div>
 
+            <!-- Code d'accès -->
+            <div class="settings-card settings-card-full">
+              <h3 class="settings-card-title"><i class="fas fa-key"></i> Code d'accès</h3>
+              <p class="code-hint">Saisissez le code reçu de l'administrateur pour relever votre limite de documents.</p>
+              <div class="code-row">
+                <input type="text" id="redeemInputSettings" placeholder="PG-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+                <button type="button" class="btn-settings-save" id="btnRedeemSettings">Activer</button>
+              </div>
+            </div>
+
+            <!-- Administration : génération de codes (visible uniquement pour les admins) -->
+            <div class="settings-card settings-card-full" id="adminCodesCard" style="display:none">
+              <h3 class="settings-card-title"><i class="fas fa-user-shield"></i> Administration — codes d'accès</h3>
+              <div class="code-row">
+                <input type="number" id="genLimit" value="100000" min="1" aria-label="Nombre de documents autorisés">
+                <input type="text" id="genNote" placeholder="Note (ex : nom du client)" aria-label="Note">
+                <button type="button" class="btn-settings-save" id="btnGenCode">Générer un code</button>
+              </div>
+              <p class="code-result" id="genResult" aria-live="polite"></p>
+              <div class="codes-list" id="codesList"></div>
+            </div>
+
             <!-- Sauvegarde -->
             <div class="settings-actions">
               <button type="button" class="btn-settings-save" id="btnSettingsSave"><i class="fas fa-save"></i> Enregistrer les informations</button>
@@ -814,11 +836,18 @@
       <h2 class="limit-title">Limite atteinte</h2>
       <p class="limit-msg">
         Vous avez atteint la limite gratuite de <strong id="limitCount">10 documents</strong>.<br>
-        Contactez l'administrateur pour passer à un plan illimité.
+        Contactez l'administrateur ou saisissez un code d'accès pour continuer.
       </p>
       <a href="https://wa.me/22968908277?text=Bonjour%2C%20j'ai%20atteint%20la%20limite%20de%2010%20documents%20sur%20ProGestion%20et%20je%20souhaite%20continuer." target="_blank" rel="noopener noreferrer" class="btn-whatsapp-cta">
         <i class="fab fa-whatsapp"></i> Contacter via WhatsApp
       </a>
+      <div class="code-box">
+        <label for="redeemInput">Vous avez un code d'accès ?</label>
+        <div class="code-row">
+          <input type="text" id="redeemInput" placeholder="PG-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+          <button type="button" class="btn-settings-save" id="btnRedeem">Activer</button>
+        </div>
+      </div>
       <button type="button" class="btn-limit-close" id="btnLimitClose">Fermer</button>
     </div>
   </div>

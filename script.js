@@ -2332,6 +2332,10 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     });
 
     $('#btnLimitClose')?.addEventListener('click', () => { $('#limitOverlay').style.display = 'none'; });
+    $('#btnRedeem')?.addEventListener('click', () => redeemCode('#redeemInput'));
+    $('#btnRedeemSettings')?.addEventListener('click', () => redeemCode('#redeemInputSettings'));
+    $('#btnGenCode')?.addEventListener('click', generateCode);
+    ['#redeemInput', '#redeemInputSettings'].forEach(id => $(id)?.addEventListener('keydown', e => { if (e.key === 'Enter') redeemCode(id); }));
   }
 
   function setAuthLoading(btnId, loading) {
@@ -2350,6 +2354,52 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
 
   function clearAuthError(elId) {
     const el = $('#' + elId); if (el) { el.textContent = ''; el.classList.remove('visible'); }
+  }
+
+  async function redeemCode(inputId) {
+    const el = $(inputId), code = (el?.value || '').trim();
+    if (!code) { toast('Saisissez un code', 'error'); return; }
+    try {
+      const { data, error } = await supabase.rpc('redeem_code', { p_code: code });
+      if (error) throw error;
+      state.docLimit = data; updateCounterBadge();
+      if (el) el.value = '';
+      $('#limitOverlay').style.display = 'none';
+      toast(`Code activé : limite portée à ${fmt(data)} documents ✓`, 'success', 4500);
+    } catch (e) {
+      toast(/invalid_code/.test(e?.message || '') ? 'Code invalide ou déjà utilisé' : 'Activation impossible, réessayez', 'error', 4000);
+    }
+  }
+
+  async function checkAdmin() {
+    try {
+      const { data } = await supabase.rpc('is_admin');
+      const card = $('#adminCodesCard');
+      if (card) card.style.display = data === true ? '' : 'none';
+      if (data === true) loadCodes();
+    } catch (_) { /* pas admin */ }
+  }
+
+  async function loadCodes() {
+    const box = $('#codesList'); if (!box) return;
+    try {
+      const { data, error } = await supabase.rpc('list_access_codes');
+      if (error) throw error;
+      box.innerHTML = (data || []).map(c => `<div class="code-item"><code>${escHtml(c.code)}</code><span>${fmt(c.doc_limit)} docs${c.note ? ' · ' + escHtml(c.note) : ''}</span><em class="${c.used_at ? 'used' : 'free'}">${c.used_at ? 'Utilisé par ' + escHtml(c.used_by_email || '—') : 'Disponible'}</em></div>`).join('') || '<p class="code-hint">Aucun code généré.</p>';
+    } catch (e) { box.innerHTML = '<p class="code-hint">Liste indisponible.</p>'; }
+  }
+
+  async function generateCode() {
+    const limit = parseInt($('#genLimit')?.value, 10) || 100000;
+    const note = ($('#genNote')?.value || '').trim() || null;
+    try {
+      const { data, error } = await supabase.rpc('generate_access_code', { p_limit: limit, p_note: note });
+      if (error) throw error;
+      $('#genResult').innerHTML = `Code : <code>${escHtml(data)}</code> (${fmt(limit)} documents)`;
+      try { await navigator.clipboard.writeText(data); toast('Code copié ✓', 'success'); } catch (_) { toast('Code généré ✓', 'success'); }
+      if ($('#genNote')) $('#genNote').value = '';
+      loadCodes();
+    } catch (e) { toast('Génération impossible (compte admin requis)', 'error', 4000); }
   }
 
   function showLimitModal() {
@@ -2390,6 +2440,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     const suaEl = $('#sidebarUserAvatar'); if (suaEl) suaEl.textContent = email.charAt(0).toUpperCase();
 
     loadDocCountFromSupabase();
+    checkAdmin();
     loadHistoryFromSupabase().then(() => { renderDashboard(); populateClientDatalist(); });
 
     await pullUserData();
