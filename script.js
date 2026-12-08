@@ -95,6 +95,55 @@
   /* ============================================================
      UTILITAIRES
      ============================================================ */
+  function applyTheme(t) {
+    document.documentElement.dataset.theme = t;
+    const i = document.querySelector('#btnTheme i'); if (i) i.className = t === 'dark' ? 'fas fa-sun' : 'fas fa-moon';
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === 'dark' ? '#0b1220' : '#047857';
+  }
+
+  function hexToRgb(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    const v = m ? parseInt(m[1], 16) : 0x047857;
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  }
+
+  // Montant en lettres (français)
+  function nombreEnLettres(n) {
+    n = Math.floor(Math.abs(n));
+    if (n === 0) return 'zéro';
+    const u = ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize'];
+    const t = ['', '', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante'];
+    const lt100 = (x, last) => {
+      if (x < 17) return u[x];
+      if (x < 20) return 'dix-' + u[x - 10];
+      if (x < 70) { const d = Math.floor(x / 10), r = x % 10; return t[d] + (r === 1 ? ' et un' : r ? '-' + u[r] : ''); }
+      if (x < 80) { const r = x - 60; return 'soixante' + (r === 11 ? ' et onze' : '-' + lt100(r, last)); }
+      const r = x - 80;
+      return r === 0 ? 'quatre-vingt' + (last ? 's' : '') : 'quatre-vingt-' + lt100(r, last);
+    };
+    const lt1000 = (x, last) => {
+      const h = Math.floor(x / 100), r = x % 100; let out = '';
+      if (h) out = h === 1 ? 'cent' : u[h] + ' cent' + (r === 0 && last ? 's' : '');
+      if (r) out += (out ? ' ' : '') + lt100(r, last);
+      return out;
+    };
+    const parts = [];
+    let rest = n;
+    [[1e9, 'milliard'], [1e6, 'million']].forEach(([unit, name]) => {
+      const q = Math.floor(rest / unit); rest %= unit;
+      if (q) parts.push(lt1000(q, true) + ' ' + name + (q > 1 ? 's' : ''));
+    });
+    const th = Math.floor(rest / 1000); rest %= 1000;
+    if (th) parts.push(th === 1 ? 'mille' : lt1000(th, false) + ' mille');
+    if (rest) parts.push(lt1000(rest, true));
+    return parts.join(' ');
+  }
+  const deviseEnLettres = c => ({ CFA: 'francs CFA', XOF: 'francs CFA', EUR: 'euros', USD: 'dollars US' }[c] || c);
+  const montantPhrase = (total, curr, mode) => {
+    const w = nombreEnLettres(Math.round(total));
+    return `Arrêté ${mode === 'facture' ? 'la présente facture' : 'le présent devis'} à la somme de : ${w.charAt(0).toUpperCase() + w.slice(1)} ${deviseEnLettres(curr)}.`;
+  };
+
   let _quotaToastAt = 0, _compacting = false;
 
   // Libère de la place : images en double dans l'historique, anciennes versions, historique limité à 60
@@ -263,6 +312,11 @@
       logo: null,
       signature: null,
       paymentTerms: '',
+      pdfTemplate: 'classic',
+      accentColor: '#047857',
+      paymentDetails: '',
+      showQR: false,
+      amountWords: true,
       generalTerms: '',
       footer: '',
       vatRate: 18,
@@ -331,6 +385,11 @@
     set('#settingDefaultCurrency', s.defaultCurrency || 'CFA');
     set('#settingVatRate', s.vatRate ?? 18);
     set('#settingPaymentTerms', s.paymentTerms || '');
+    set('#settingPdfTemplate', s.pdfTemplate || 'classic');
+    set('#settingAccent', s.accentColor || '#047857');
+    set('#settingPaymentDetails', s.paymentDetails || '');
+    if ($('#settingShowQR')) $('#settingShowQR').checked = !!s.showQR;
+    if ($('#settingAmountWords')) $('#settingAmountWords').checked = s.amountWords !== false;
     set('#settingGeneralTerms', s.generalTerms || '');
     set('#settingFooter', s.footer || '');
     if ($('#settingReminders')) $('#settingReminders').checked = s.reminders !== false;
@@ -428,6 +487,11 @@
         defaultCurrency: get('#settingDefaultCurrency') || 'CFA',
         vatRate: num($('#settingVatRate')?.value, 0) || 18,
         paymentTerms: get('#settingPaymentTerms'),
+        pdfTemplate: get('#settingPdfTemplate') || 'classic',
+        accentColor: $('#settingAccent')?.value || '#047857',
+        paymentDetails: get('#settingPaymentDetails'),
+        showQR: !!$('#settingShowQR')?.checked,
+        amountWords: $('#settingAmountWords')?.checked !== false,
         generalTerms: get('#settingGeneralTerms'),
         footer: get('#settingFooter'),
         reminders: $('#settingReminders')?.checked !== false
@@ -853,9 +917,11 @@
     $$('.mbn-item[data-view="' + view + '"]').forEach(b => b.classList.add('active'));
 
     // Afficher les boutons Sauvegarder/PDF uniquement sur l'éditeur
-    const topbarActions = $('#btnArchive')?.closest('.topbar-actions');
-    if (topbarActions) topbarActions.style.display = (view === 'editor') ? '' : 'none';
+    // Sauvegarder / PDF / Annuler : éditeur seulement ; thème et déconnexion : partout
+    $('#btnArchive')?.closest('.topbar-actions')?.querySelectorAll('.btn-top:not(.keep)').forEach(b => { b.style.display = (view === 'editor') ? '' : 'none'; });
+    document.body.dataset.view = view;
 
+    if (view === 'editor') renderPreview();
     if (view === 'history') renderHistory();
     if (view === 'clients') { renderClientsView(); populateClientDatalist(); }
     if (view === 'dashboard') renderDashboard();
@@ -1015,6 +1081,7 @@
     tr.addEventListener('drop',      onDrop);
     tr.addEventListener('dragend',   onDragEnd);
 
+    tr.querySelectorAll('input[type="number"]').forEach(i => { i.inputMode = 'decimal'; });
     return tr;
   }
 
@@ -1269,11 +1336,16 @@
     const e = escHtml, label = MODES[d.mode]?.label || 'DEVIS';
     const rows = d.items.map(i => `<tr><td>${e(i.designation) || '—'}</td><td>${fmt(i.qty)}</td><td class="r">${fmt(i.price)}</td><td class="r">${fmt(i.qty * i.price)}</td></tr>`).join('');
     const ids = [s.ifu && `IFU : ${e(s.ifu)}`, s.rccm && `RCCM : ${e(s.rccm)}`].filter(Boolean).join(' · ');
+    const tplP = s.pdfTemplate || 'classic';
+    const a4 = el.parentElement;
+    if (a4) { a4.className = 'a4 t-' + tplP; a4.style.setProperty('--acc', tplP === 'sobre' ? '#2d3748' : (s.accentColor || '#047857')); }
+    const wordsHtml = (s.amountWords !== false && sub - disc + tax > 0) ? `<div class="pv-words">${e(montantPhrase(sub - disc + tax, curr, d.mode))}</div>` : '';
+    const payHtml = (s.paymentDetails || '').trim() ? `<div class="pv-pay"><b>MODES DE PAIEMENT</b><br>${e(s.paymentDetails.trim()).replace(/\n/g, '<br>')}</div>` : '';
     el.innerHTML = `<div class="pv-head"><div>${d.logo ? `<img src="${d.logo}" alt="" style="height:7cqw;margin-bottom:1cqw">` : ''}<div class="pv-co">${e(d.emitter.name) || 'Votre entreprise'}</div><div class="pv-sub">${e([d.emitter.address, d.emitter.tel, d.emitter.email].filter(Boolean).join(' · '))}</div></div><div><div class="pv-title">${label}</div><div class="pv-sub" style="text-align:right">N° ${e(d.docNumber) || '—'}<br>${localDate(d.docDate)}</div></div></div>
 <div class="pv-bar"></div><div class="pv-cli"><small>CLIENT</small><b>${e(d.client.name) || 'Client non renseigné'}</b><div class="pv-sub">${e([d.client.address, d.client.tel, d.client.email].filter(Boolean).join(' · '))}</div></div>
 <table><tr><th>Description</th><th>Qté</th><th style="text-align:right">PU</th><th style="text-align:right">Total HT</th></tr>${rows}</table>
 <div class="pv-tot"><div><span>Total HT</span><span class="r">${fmt(sub)}</span></div>${disc ? `<div><span>Remise (${d.discountRate}%)</span><span class="r">−${fmt(disc)}</span></div>` : ''}${d.vatEnabled ? `<div><span>TVA (${d.vatRate}%)</span><span class="r">${fmt(tax)}</span></div>` : ''}<div class="pv-ttc"><b>Total TTC</b><b class="r">${fmt(sub - disc + tax)} ${e(curr)}</b></div>${dep ? `<div><span>Acompte (${d.depositRate}%)</span><span class="r">${fmt(dep)}</span></div><div><span>Reste à payer</span><span class="r">${fmt(sub - disc + tax - dep)}</span></div>` : ''}</div>
-${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b><br>${e(d.notes)}</div>` : ''}
+${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b><br>${e(d.notes)}</div>` : ''}
 <div class="pv-foot"><div class="pv-sig">${d.sigImg ? `<img src="${d.sigImg}" alt="Signature">` : ''}${e(d.signatoryName) || 'Cachet et signature'}</div><span>${ids}</span></div>`;
   }
 
@@ -1590,8 +1662,11 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       const FC = (r, g, b) => doc.setFillColor(r, g, b);
       const DC = (r, g, b, lw) => { doc.setDrawColor(r, g, b); doc.setLineWidth(lw || 0.3); };
 
-      const BLUE = [26, 58, 107];
-      const BLUE_LT = [59, 130, 246];
+      const tpl = s.pdfTemplate || 'classic';
+      const ACC = tpl === 'sobre' ? [45, 55, 72] : hexToRgb(s.accentColor);
+      const tintOf = k => ACC.map(v => Math.round(v + (255 - v) * k));
+      const BLUE = ACC;
+      const BLUE_LT = ACC;
       const GRAY_DK = [30, 30, 40];
       const GRAY_MD = [100, 110, 130];
       const GRAY_LT = [160, 170, 190];
@@ -1600,24 +1675,30 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       const BLACK = [20, 20, 30];
 
       let y = 12;
+      if (tpl === 'modern') { FC(...ACC); doc.rect(0, 0, pw, 33, 'F'); }
+      const HEAD_TXT = tpl === 'modern' ? WHITE : BLUE;
+      const HEAD_SUB = tpl === 'modern' ? [225, 242, 236] : GRAY_MD;
 
       // === EN-TETE : Logo + coordonnees ===
       let logoW = 0;
       if (state.logoDataURL) {
         try {
           const imgFmt = state.logoDataURL.startsWith('data:image/png') ? 'PNG' : 'JPEG';
-          doc.addImage(state.logoDataURL, imgFmt, ml, y, 16, 16, undefined, 'FAST');
-          logoW = 22;
+          const ip = doc.getImageProperties(state.logoDataURL);
+          const k = Math.min(32 / ip.width, 20 / ip.height);      // logo plus grand, sans déformation
+          const lw = ip.width * k, lh = ip.height * k;
+          doc.addImage(state.logoDataURL, imgFmt, ml, y, lw, lh, undefined, 'FAST');
+          logoW = lw + 6;
         } catch (_) {}
       }
 
       SF('bold', 13);
-      SC(...BLUE);
+      SC(...HEAD_TXT);
       const cName = $('#emitterName')?.value || s.companyName || 'Votre entreprise';
       doc.text(cName, ml + logoW, y + 6);
 
       SF('normal', 7.5);
-      SC(...GRAY_MD);
+      SC(...HEAD_SUB);
       const cSubtitle = s.managerName ? `${s.managerName} ${s.managerFirstname || ''}`.trim() : '';
       if (cSubtitle) doc.text(cSubtitle, ml + logoW, y + 11);
 
@@ -1634,7 +1715,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
         if (line) { doc.text(line, rightX, cy, { align: 'right' }); cy += 4; }
       });
 
-      y = Math.max(y + 20, cy + 2) + 10;
+      y = Math.max(y + 20, cy + 2) + (tpl === 'modern' ? 18 : 10);
 
       // === TITRE ===
       SF('bold', 26);
@@ -1763,13 +1844,13 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
           lineWidth: 0.2,
         },
         headStyles: {
-          fillColor: [245, 247, 250],
-          textColor: GRAY_MD,
+          fillColor: tpl === 'modern' ? ACC : (tpl === 'sobre' ? [235, 235, 235] : tintOf(0.9)),
+          textColor: tpl === 'modern' ? WHITE : (tpl === 'sobre' ? GRAY_DK : ACC),
           fontStyle: 'bold',
           fontSize: 7,
           cellPadding: { top: 4, bottom: 4, left: 5, right: 5 }
         },
-        alternateRowStyles: { fillColor: [252, 253, 255] },
+        alternateRowStyles: { fillColor: tpl === 'sobre' ? [248, 248, 248] : tintOf(0.95) },
         columnStyles: {
           0: { cellWidth: 'auto' },
           1: { cellWidth: 16 },
@@ -1799,7 +1880,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       const totBoxX = rightX - totBoxW;
 
       // Bloc noir TOTAL TTC
-      FC(...BLACK);
+      FC(...(tpl === 'modern' ? ACC : BLACK));
       doc.roundedRect(totBoxX, y, totBoxW, 30, 5, 5, 'F');
       SF('normal', 6.5);
       SC(...GRAY_LT);
@@ -1846,7 +1927,41 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
         SF('bold', 8); SC(...GRAY_DK); doc.text(`${fmt(total - dAmt)} ${curr}`, dx + 55, dyy, { align: 'right' });
       }
 
-      y += 36;
+      y = Math.max(y + 36, dyy + 8);   // les détails (remise, TVA, acompte) peuvent dépasser le bloc noir
+
+      // === MONTANT EN LETTRES ===
+      if (s.amountWords !== false && total > 0) {
+        if (y > 245) { doc.addPage(); y = 20; }
+        SF('italic', 8); SC(...GRAY_DK);
+        const wl = doc.splitTextToSize(montantPhrase(total, curr, state.mode), cw);
+        doc.text(wl, ml, y);
+        y += wl.length * 4 + 6;
+      }
+
+      // === MODES DE PAIEMENT (+ QR code) ===
+      const payTxt = (s.paymentDetails || '').trim();
+      if (payTxt) {
+        const payLines = payTxt.split('\n').map(l => l.trim()).filter(Boolean);
+        const qrOn = !!s.showQR && typeof window.qrcode === 'function';
+        const boxH = Math.max(payLines.length * 4.5 + 12, qrOn ? 34 : 0);
+        if (y + boxH > 272) { doc.addPage(); y = 20; }
+        FC(...GRAY_BG); DC(...GRAY_LT, 0.3);
+        doc.roundedRect(ml, y, cw, boxH, 3, 3, 'FD');
+        SF('bold', 7); SC(...BLUE); doc.text('MODES DE PAIEMENT', ml + 5, y + 6);
+        SF('normal', 8.5); SC(...GRAY_DK);
+        payLines.forEach((l, i) => doc.text(l, ml + 5, y + 12 + i * 4.5));
+        if (qrOn) {
+          try {
+            const qr = window.qrcode(0, 'M'); qr.addData(payTxt); qr.make();
+            const nMod = qr.getModuleCount(), size = 26, cell = size / nMod;
+            const qx = pw - mr - size - 6, qy = y + (boxH - size) / 2;
+            FC(255, 255, 255); doc.rect(qx - 1.5, qy - 1.5, size + 3, size + 3, 'F');
+            FC(...BLACK);
+            for (let rr = 0; rr < nMod; rr++) for (let cc = 0; cc < nMod; cc++) if (qr.isDark(rr, cc)) doc.rect(qx + cc * cell, qy + rr * cell, cell + 0.05, cell + 0.05, 'F');
+          } catch (_) {}
+        }
+        y += boxH + 8;
+      }
 
       // === CONDITIONS ===
       const notesTxt = $('#docNotes')?.value?.trim();
@@ -1955,6 +2070,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     setTxt('kpiQuotes', String(devis));
     setTxt('kpiQuotesSub', `${won} accepté${won > 1 ? 's' : ''} ou facturé${won > 1 ? 's' : ''}`);
     setTxt('kpiConversion', `${devis ? Math.round(won / devis * 100) : 0}%`);
+    const wel = $('#dashboardWelcome'); if (wel) wel.style.display = hist.length ? 'none' : '';
 
     // Graphique CA
     const monthMap = new Map();
@@ -2416,6 +2532,28 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     $('#btnRedeem')?.addEventListener('click', () => redeemCode('#redeemInput'));
     $('#btnRedeemSettings')?.addEventListener('click', () => redeemCode('#redeemInputSettings'));
     $('#btnGenCode')?.addEventListener('click', generateCode);
+    // Thème clair / sombre
+    let theme = 'light'; try { theme = window.localStorage.getItem('pg_theme') || 'light'; } catch (_) {}
+    applyTheme(theme);
+    $('#btnTheme')?.addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      applyTheme(next); try { window.localStorage.setItem('pg_theme', next); } catch (_) {}
+    });
+    // Éditeur mobile : onglets Formulaire / Aperçu + barre d'actions
+    $('#editorTabs')?.addEventListener('click', e => {
+      const b = e.target.closest('button[data-tab]'); if (!b) return;
+      $$('#editorTabs button').forEach(x => x.classList.toggle('on', x === b));
+      const g = $('.editor-grid'); if (g) g.dataset.tab = b.dataset.tab;
+      window.scrollTo?.(0, 0); $('.page-scroll')?.scrollTo?.(0, 0);
+    });
+    $('#mabSave')?.addEventListener('click', () => $('#btnArchive')?.click());
+    $('#mabPdf')?.addEventListener('click', () => $('#btnPdf')?.click());
+    // Accueil du tableau de bord (aucun document)
+    $('#dashboardWelcome')?.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.goto) switchView(b.dataset.goto);
+      else if (b.dataset.mode) $('.mode-nav-btn[data-mode="' + b.dataset.mode + '"]')?.click();
+    });
     $('#btnCreateUser')?.addEventListener('click', createUserAccount);
     $('#usersList')?.addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b) userAction(b); });
     $('#btnGateRefresh')?.addEventListener('click', () => refreshAccess(false));
