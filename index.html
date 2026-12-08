@@ -12,8 +12,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=5">
-  <link rel="stylesheet" href="theme.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="theme.css?v=6">
 </head>
 <body data-theme="blue">
   <div class="app-shell">
@@ -708,6 +708,19 @@
               <div class="codes-list" id="codesList"></div>
             </div>
 
+            <!-- Administration : utilisateurs -->
+            <div class="settings-card settings-card-full" id="adminUsersCard" style="display:none">
+              <h3 class="settings-card-title"><i class="fas fa-users-cog"></i> Administration — utilisateurs <span class="pending-badge" id="pendingBadge" style="display:none"></span></h3>
+              <p class="code-hint">Créez un compte (actif immédiatement), validez les nouvelles inscriptions, bloquez ou retirez un utilisateur.</p>
+              <div class="code-row">
+                <input type="email" id="newUserEmail" placeholder="Email du nouvel utilisateur" aria-label="Email" autocomplete="off" style="text-transform:none">
+                <input type="text" id="newUserPass" placeholder="Mot de passe (8 caractères min.)" aria-label="Mot de passe" autocomplete="off" style="text-transform:none">
+                <input type="number" id="newUserDocs" value="10" min="0" aria-label="Documents accordés" style="max-width:110px">
+                <button type="button" class="btn-settings-save" id="btnCreateUser">Créer le compte</button>
+              </div>
+              <div class="users-list" id="usersList"></div>
+            </div>
+
             <!-- Sauvegarde -->
             <div class="settings-actions">
               <button type="button" class="btn-settings-save" id="btnSettingsSave"><i class="fas fa-save"></i> Enregistrer les informations</button>
@@ -777,6 +790,7 @@
         <button type="button" class="auth-tab active" id="tabLogin">Se connecter</button>
         <button type="button" class="auth-tab" id="tabRegister">Créer un compte</button>
       </div>
+      <div class="auth-notice" id="authNotice" role="alert" style="display:none"></div>
       <form class="auth-form" id="formLogin" novalidate>
         <div class="auth-field">
           <label for="loginEmail"><i class="fas fa-envelope"></i> Adresse e-mail</label>
@@ -825,6 +839,24 @@
   </div>
 
   <!-- LIMIT MODAL -->
+  <!-- Écran bloquant : compte non validé / bloqué -->
+  <div class="gate-overlay" id="accessGate" style="display:none" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+    <div class="gate-card">
+      <div class="gate-alert" id="gateAlert" role="alert">
+        <span class="gate-alert-ico">⚠️</span>
+        <div><strong id="gateTitle">Compte en attente de validation</strong><p id="gateMsg"></p></div>
+      </div>
+      <div class="code-box"><label for="gateCode">Vous avez un code d'accès ?</label>
+        <div class="code-row"><input type="text" id="gateCode" placeholder="PG-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters"><button type="button" class="btn-settings-save" id="btnGateRedeem">Activer</button></div></div>
+      <div class="gate-footer">
+        <button type="button" class="gate-link" id="btnGateRefresh"><i class="fas fa-sync"></i> Vérifier mon statut</button>
+        <a class="gate-link" href="https://wa.me/22968908277?text=Bonjour%2C%20pouvez-vous%20valider%20mon%20compte%20ProGestion%20%3F" target="_blank" rel="noopener noreferrer"><i class="fab fa-whatsapp"></i> Contacter l'administrateur</a>
+        <button type="button" class="gate-link" id="btnGateLogout"><i class="fas fa-sign-out-alt"></i> Se déconnecter</button>
+      </div>
+      <p class="gate-status" id="gateStatus" aria-live="polite"></p>
+    </div>
+  </div>
+
   <div class="limit-overlay" id="limitOverlay" style="display:none">
     <div class="limit-card">
       <div class="limit-icon"><i class="fas fa-lock"></i></div>
@@ -847,6 +879,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=5"></script>
+  <script src="script.js?v=6"></script>
 </body>
 </html>

@@ -95,9 +95,80 @@
   /* ============================================================
      UTILITAIRES
      ============================================================ */
+  let _quotaToastAt = 0, _compacting = false;
+
+  // Libère de la place : images en double dans l'historique, anciennes versions, historique limité à 60
+  function emergencyCompact() {
+    const S = window.localStorage;
+    try { Object.keys(S).filter(k => /^pg_.*\.v[0-6]$/.test(k)).forEach(k => S.removeItem(k)); } catch (_) {}
+    try {
+      const k = historyKey(), h = JSON.parse(S.getItem(k)) || [];
+      h.forEach(d => { if (d) { d.logo = null; d.sigImg = null; } });
+      S.setItem(k, JSON.stringify(h.slice(0, 60)));
+    } catch (_) {}
+  }
+
   function safeSet(key, val) {
     try { window.localStorage.setItem(key, val); return true; }
-    catch (e) { toast('Stockage du navigateur plein : supprimez des documents ou allégez les images.', 'error', 5000); return false; }
+    catch (e) {
+      if (!_compacting) {
+        _compacting = true;
+        try {
+          emergencyCompact();
+          if (key === historyKey()) { try { val = JSON.stringify((JSON.parse(val) || []).map(d => d ? { ...d, logo: null, sigImg: null } : d).slice(0, 60)); } catch (_) {} }
+          window.localStorage.setItem(key, val); _compacting = false; return true;
+        } catch (_) { _compacting = false; }
+      }
+      if (Date.now() - _quotaToastAt > 60000) { _quotaToastAt = Date.now(); toast('Stockage du navigateur plein : supprimez quelques documents de l\'historique.', 'error', 5000); }
+      return false;
+    }
+  }
+
+  // Le logo et la signature ne sont plus recopiés dans chaque document : ils viennent de « Mon entreprise »
+  function slimImages(d) {
+    const s = state.settings || {};
+    if (d.logo && s.logo && d.logo === s.logo) d.logo = null;
+    if (d.sigImg && s.signature && d.sigImg === s.signature) d.sigImg = null;
+    return d;
+  }
+
+  function shrinkImage(dataUrl, maxDim = 400) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL(/^data:image\/jpeg/.test(dataUrl) ? 'image/jpeg' : 'image/png', 0.85));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  // Nettoyage unique au démarrage : supprime les images en double déjà stockées
+  async function compactStorage() {
+    try {
+      const s = state.settings || {};
+      let changed = false;
+      for (const k of ['logo', 'signature']) {
+        if (s[k] && s[k].length > 150000) { s[k] = await shrinkImage(s[k]); changed = true; }
+      }
+      if (changed) saveSettings(s);
+      const hist = getHistory();
+      let n = 0;
+      hist.forEach(d => {
+        if (!d) return;
+        const before = (d.logo || '').length + (d.sigImg || '').length;
+        slimImages(d);
+        if (d.logo && d.logo.length > 150000) d.logo = null;
+        if (d.sigImg && d.sigImg.length > 150000) d.sigImg = null;
+        if (((d.logo || '').length + (d.sigImg || '').length) !== before) n++;
+      });
+      if (n) saveHistory(hist);
+      try { Object.keys(window.localStorage).filter(k => /^pg_.*\.v[0-6]$/.test(k)).forEach(k => window.localStorage.removeItem(k)); } catch (_) {}
+    } catch (e) { console.warn('compactStorage', e); }
   }
 
   function readImage(file, maxDim = 480) {
@@ -1121,8 +1192,8 @@
     if (!data) return;
     if (data.mode === 'proforma') data = { ...data, mode: 'devis' };   // Pro Forma = Devis
     state.draftId      = data.id       || uid();
-    state.logoDataURL  = data.logo     || null;
-    state.sigImgDataURL = data.sigImg  || null;
+    state.logoDataURL  = data.logo     || state.settings?.logo      || null;
+    state.sigImgDataURL = data.sigImg  || state.settings?.signature || null;
 
     const set = (id, val) => { const el = $(id); if (el) el.value = val || ''; };
     set('#emitterName',    data.emitter?.name);
@@ -1185,7 +1256,7 @@
      SAUVEGARDE BROUILLON
      ============================================================ */
   function saveDraft() {
-    safeSet(STORAGE_KEYS.draft, JSON.stringify(collectData()));
+    safeSet(STORAGE_KEYS.draft, JSON.stringify(slimImages(collectData())));
   }
 
   function renderPreview() {
@@ -1315,7 +1386,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   }
 
   async function archiveDocument() {
-    const data  = collectData();
+    const data  = slimImages(collectData());
     data.savedAt = new Date().toISOString();
     const hist   = getHistory();
     const dupIdx = hist.findIndex(it => it.docNumber === data.docNumber && it.mode === data.mode);
@@ -1334,6 +1405,10 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
 
     if (state.currentUser) {
       const res = await syncDocumentToSupabase(data, isNew);
+      if (res === 'inactive') {
+        saveHistory(getHistory().filter(it => !(it.docNumber === data.docNumber && it.mode === data.mode)));
+        updateHistoryBadge(); refreshAccess(); return;
+      }
       if (res === 'limit') {
         saveHistory(getHistory().filter(it => !(it.docNumber === data.docNumber && it.mode === data.mode)));
         updateHistoryBadge();
@@ -2199,6 +2274,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
         const { error } = await supabase.from('documents').insert(payload);
         if (!error) { state.docCount++; updateCounterBadge(); }
         else if (/doc_limit_reached/.test(error.message || '')) return 'limit';
+        else if (/account_not_active/.test(error.message || '')) return 'inactive';
       } else {
         await supabase.from('documents').update({ ...payload, updated_at: new Date().toISOString() })
           .eq('user_id', state.currentUser.id)
@@ -2324,7 +2400,11 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       setAuthLoading('btnRegister', false);
       if (error) { showAuthError('registerError', error.message); return; }
       if (signData?.session) { /* onAuthStateChange handles it */ }
-      else { toast('Compte créé ! Vérifiez votre email.', 'success', 5000); $('#tabLogin')?.click(); }
+      else {
+        $('#tabLogin')?.click();
+        const n = $('#authNotice');
+        if (n) { n.innerHTML = '✅ <strong>Compte créé.</strong><br>⚠️ <strong>Étape obligatoire :</strong> confirmez votre email, puis connectez-vous.<br>🔒 Votre accès ne sera activé qu\'après <strong>validation par l\'administrateur</strong>. Tant que ce n\'est pas fait, vous ne pourrez pas utiliser l\'application.'; n.style.display = 'block'; }
+      }
     });
 
     ['#btnLogout', '#btnLogoutTop'].forEach(sel => $(sel)?.addEventListener('click', async () => {
@@ -2336,6 +2416,12 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     $('#btnRedeem')?.addEventListener('click', () => redeemCode('#redeemInput'));
     $('#btnRedeemSettings')?.addEventListener('click', () => redeemCode('#redeemInputSettings'));
     $('#btnGenCode')?.addEventListener('click', generateCode);
+    $('#btnCreateUser')?.addEventListener('click', createUserAccount);
+    $('#usersList')?.addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b) userAction(b); });
+    $('#btnGateRefresh')?.addEventListener('click', () => refreshAccess(false));
+    $('#btnGateLogout')?.addEventListener('click', async () => { await supabase.auth.signOut(); });
+    $('#btnGateRedeem')?.addEventListener('click', () => redeemCode('#gateCode'));
+    $('#gateCode')?.addEventListener('keydown', e => { if (e.key === 'Enter') redeemCode('#gateCode'); });
     ['#redeemInput', '#redeemInputSettings'].forEach(id => $(id)?.addEventListener('keydown', e => { if (e.key === 'Enter') redeemCode(id); }));
   }
 
@@ -2366,6 +2452,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       state.docLimit = data; updateCounterBadge();
       if (el) el.value = '';
       $('#limitOverlay').style.display = 'none';
+      if ($('#accessGate')?.style.display === 'flex') { hideGate(); showApp(); }
       toast(`Code activé : limite portée à ${fmt(data)} documents ✓`, 'success', 4500);
     } catch (e) {
       toast(/invalid_code/.test(e?.message || '') ? 'Code invalide ou déjà utilisé' : 'Activation impossible, réessayez', 'error', 4000);
@@ -2377,7 +2464,12 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       const { data } = await supabase.rpc('is_admin');
       const card = $('#adminCodesCard');
       if (card) card.style.display = data === true ? '' : 'none';
-      if (data === true) { state.isAdmin = true; state.docLimit = 100000; updateCounterBadge(); loadCodes(); }
+      const uc = $('#adminUsersCard'); if (uc) uc.style.display = data === true ? '' : 'none';
+      if (data === true) {
+        state.isAdmin = true; state.docLimit = 100000; updateCounterBadge(); loadCodes();
+        const pend = await loadUsers();
+        if (pend) toast(`${pend} compte${pend > 1 ? 's' : ''} en attente de validation (Mon entreprise › Administration)`, 'warning', 9000);
+      }
     } catch (_) { /* pas admin */ }
   }
 
@@ -2411,6 +2503,107 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   /* ============================================================
      AUTH STATE
      ============================================================ */
+  /* ============================================================
+     ACCÈS : validation des comptes et administration des utilisateurs
+     ============================================================ */
+  let _gatePoll = null, _appPoll = null;
+
+  async function fetchAccess() {
+    try {
+      const { data, error } = await supabase.rpc('my_access');
+      if (error || !data) return null;
+      state.access = data; return data;
+    } catch (_) { return null; }
+  }
+  const isBlocked = a => !a || a.banned || (a.status !== 'active' && !a.admin);
+
+  function hideGate() {
+    clearInterval(_gatePoll); _gatePoll = null;
+    const g = $('#accessGate'); if (g) g.style.display = 'none';
+  }
+
+  function showGate(acc) {
+    const g = $('#accessGate'); if (!g) return;
+    const st = !acc ? 'error' : (acc.banned ? 'banned' : acc.status);
+    const T = {
+      pending:  ['Compte en attente de validation', "Votre compte n'est pas encore validé. Vous ne pouvez pas utiliser ProGestion tant que l'administrateur ne l'a pas activé. Contactez-le pour accélérer la validation : cette page se met à jour toute seule dès que c'est fait."],
+      rejected: ['Accès bloqué', "L'administrateur a bloqué l'accès à ce compte. Contactez-le pour le débloquer."],
+      banned:   ['Compte suspendu', "Votre compte est suspendu. Contactez l'administrateur."],
+      error:    ['Vérification impossible', 'Impossible de vérifier votre accès. Vérifiez votre connexion puis cliquez sur « Vérifier mon statut ».']
+    }[st] || ['Accès non activé', "Contactez l'administrateur."];
+    $('#gateTitle').textContent = T[0]; $('#gateMsg').textContent = T[1];
+    $('#gateStatus').textContent = '';
+    g.style.display = 'flex';
+    clearInterval(_gatePoll); _gatePoll = setInterval(() => refreshAccess(true), 20000);
+  }
+
+  async function refreshAccess(silent = false) {
+    const acc = await fetchAccess();
+    if (acc && !isBlocked(acc)) { hideGate(); showApp(); return; }
+    if (!silent) $('#gateStatus').textContent = acc ? "Toujours pas validé. L'administrateur doit activer votre compte." : 'Vérification impossible, réessayez.';
+  }
+
+  function badge(u) {
+    if (u.is_admin) return '<span class="u-badge adm">Admin</span>';
+    return { pending: '<span class="u-badge pen">En attente</span>', active: '<span class="u-badge act">Actif</span>', rejected: '<span class="u-badge rej">Bloqué</span>' }[u.access_status] || '';
+  }
+
+  async function loadUsers() {
+    const box = $('#usersList'); if (!box) return 0;
+    try {
+      const { data, error } = await supabase.rpc('admin_list_users');
+      if (error) throw error;
+      const list = data || [], pend = list.filter(u => u.access_status === 'pending').length;
+      const pb = $('#pendingBadge'); if (pb) { pb.textContent = `${pend} en attente`; pb.style.display = pend ? '' : 'none'; }
+      const btn = (act, label, u, cls = '') => `<button type="button" class="${cls}" data-act="${act}" data-id="${u.user_id}" data-email="${escHtml(u.email)}">${label}</button>`;
+      box.innerHTML = list.map(u => `<div class="user-row"><div class="user-main"><strong>${escHtml(u.email)}</strong> ${badge(u)}<small>${u.docs_count} / ${u.doc_limit} documents · inscrit le ${new Date(u.created_at).toLocaleDateString('fr-FR')}</small></div><div class="user-actions">${u.is_admin ? '' : [
+        u.access_status === 'pending' ? btn('approve', 'Valider', u) : '',
+        u.access_status === 'rejected' ? btn('approve', 'Débloquer', u) : '',
+        u.access_status === 'active' ? btn('docs', '+ Documents', u) : '',
+        u.access_status === 'pending' ? btn('reject', 'Refuser', u) : '',
+        u.access_status === 'active' ? btn('reject', 'Bloquer', u) : '',
+        btn('delete', 'Retirer', u, 'danger')].join('')}</div></div>`).join('') || '<p class="code-hint">Aucun utilisateur.</p>';
+      return pend;
+    } catch (e) { box.innerHTML = '<p class="code-hint">Liste indisponible.</p>'; return 0; }
+  }
+
+  async function userAction(btn) {
+    const id = btn.dataset.id, act = btn.dataset.act;
+    try {
+      let r;
+      if (act === 'approve') {
+        r = await supabase.rpc('admin_update_user', { p_user: id, p_status: 'active', p_add_docs: 0 });
+      } else if (act === 'docs') {
+        const n = parseInt(prompt('Documents à ajouter (négatif pour en retirer) ?', '10'), 10);
+        if (!Number.isFinite(n)) return;
+        r = await supabase.rpc('admin_update_user', { p_user: id, p_status: null, p_add_docs: n });
+      } else if (act === 'reject') {
+        if (!confirm(`Bloquer l'accès de ${btn.dataset.email} ?`)) return;
+        r = await supabase.rpc('admin_update_user', { p_user: id, p_status: 'rejected', p_add_docs: 0 });
+      } else if (act === 'delete') {
+        if (!confirm(`Retirer définitivement ${btn.dataset.email} et tous ses documents ?`)) return;
+        r = await supabase.rpc('admin_delete_user', { p_user: id });
+      }
+      if (r?.error) throw r.error;
+      toast('Modification enregistrée ✓', 'success'); loadUsers();
+    } catch (e) { toast('Action impossible : ' + (e.message || 'erreur'), 'error', 4000); }
+  }
+
+  async function createUserAccount() {
+    const email = ($('#newUserEmail')?.value || '').trim(), password = $('#newUserPass')?.value || '';
+    const docs = parseInt($('#newUserDocs')?.value, 10);
+    if (!email || password.length < 8) { toast('Email et mot de passe (8 caractères min.) requis', 'error'); return; }
+    try {
+      const { data, error } = await supabase.functions.invoke('create-user', { body: { email, password, docs: Number.isFinite(docs) ? docs : 10 } });
+      let msg = data?.error;
+      if (error && !msg) { try { msg = (await error.context?.json?.())?.error; } catch (_) {} }
+      if (error || !data?.ok) throw new Error(msg || error?.message || 'Échec');
+      toast(`Compte créé pour ${email} ✓`, 'success', 4000);
+      ['#newUserEmail', '#newUserPass'].forEach(i => { const el = $(i); if (el) el.value = ''; });
+      loadUsers();
+    } catch (e) { toast('Création impossible : ' + e.message, 'error', 5000); }
+  }
+
   function onAuthStateChange(session) {
     if (session?.user) {
       state.currentUser = session.user;
@@ -2418,6 +2611,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
     } else {
       state.currentUser = null;
       state.docCount = 0;
+      hideGate(); clearInterval(_appPoll);
       showAuthModal();
     }
   }
@@ -2431,6 +2625,16 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
   }
 
   async function showApp() {
+    const acc = await fetchAccess();
+    if (isBlocked(acc)) {
+      const a = $('#authOverlay'); if (a) a.style.display = 'none';
+      showGate(acc); return;
+    }
+    hideGate();
+    state.isAdmin = !!acc.admin;
+    state.docLimit = acc.admin ? 100000 : (acc.doc_limit || DOC_LIMIT);
+    clearInterval(_appPoll);   // un blocage décidé par l'admin prend effet en moins d'une minute
+    _appPoll = setInterval(async () => { const a = await fetchAccess(); if (a && isBlocked(a)) showGate(a); }, 60000);
     const o = $('#authOverlay'); if (o) o.style.display = 'none';
 
     const su = $('#sidebarUser'); if (su) su.style.display = 'flex';
@@ -2446,6 +2650,7 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
 
     await pullUserData();
     state.settings = loadSettings();
+    await compactStorage();
 
     applySettingsToEditor();
     loadDraft();
