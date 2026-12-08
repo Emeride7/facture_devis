@@ -2573,6 +2573,17 @@ ${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Conditions</b>
       let r;
       if (act === 'approve') {
         r = await supabase.rpc('admin_update_user', { p_user: id, p_status: 'active', p_add_docs: 0 });
+        if (!r?.error) {
+          // Email « votre compte est activé » (non bloquant : la validation reste enregistrée même si l'envoi échoue)
+          let mailOk = false, why = '';
+          try {
+            const { data, error } = await supabase.functions.invoke('notify-approved', { body: { user_id: id } });
+            mailOk = !error && data?.ok === true;
+            if (!mailOk) { why = data?.error || ''; if (error && !why) { try { why = (await error.context?.json?.())?.error || ''; } catch (_) {} } }
+          } catch (_) {}
+          toast(mailOk ? `Compte validé, email envoyé à ${btn.dataset.email} ✓` : (why === 'not_configured' ? "Compte validé. Email non envoyé : configurez GMAIL_USER et GMAIL_APP_PASSWORD dans Supabase." : "Compte validé, mais l'email n'a pas pu être envoyé."), mailOk ? 'success' : 'warning', 6000);
+          loadUsers(); return;
+        }
       } else if (act === 'docs') {
         const n = parseInt(prompt('Documents à ajouter (négatif pour en retirer) ?', '10'), 10);
         if (!Number.isFinite(n)) return;
