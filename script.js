@@ -2479,28 +2479,11 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     $('#btnForgot')?.addEventListener('click', () => {
       $('#formLogin').style.display = 'none'; $('#formForgot').style.display = '';
       const le = $('#loginEmail')?.value; if (le && $('#forgotEmail')) $('#forgotEmail').value = le;
-      $('#forgotOk').style.display = 'none'; clearAuthError('forgotError');
+      resetForgot();
     });
-    $('#btnForgotBack')?.addEventListener('click', () => { $('#formForgot').style.display = 'none'; $('#formLogin').style.display = ''; });
-    $('#formForgot')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const email = ($('#forgotEmail')?.value || '').trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showAuthError('forgotError', 'Saisissez une adresse e-mail valide.'); return; }
-      setAuthLoading('btnForgotSend', true);
-      try {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-        if (error) throw error;
-        const ok = $('#forgotOk');
-        ok.textContent = 'Si un compte existe avec cette adresse, un e-mail vient d\'être envoyé. Vérifiez aussi vos courriers indésirables. Le lien reste valable 1 heure.';
-        ok.style.display = 'block';
-        const b = $('#btnForgotSend'); if (b) { b.disabled = true; setTimeout(() => { b.disabled = false; }, 60000); }
-      } catch (err) {
-        const m = String(err?.message || '');
-        showAuthError('forgotError', /rate|seconds|too many/i.test(m) ? 'Trop de demandes. Patientez une minute puis réessayez.'
-          : /sending|smtp|mail/i.test(m) ? "L'envoi d'e-mails ne fonctionne pas pour le moment. Contactez l'administrateur : il peut définir un nouveau mot de passe pour vous."
-          : 'Impossible d\'envoyer le lien : ' + m);
-      } finally { setAuthLoading('btnForgotSend', false); }
-    });
+    $('#btnForgotBack')?.addEventListener('click', () => { resetForgot(); $('#formForgot').style.display = 'none'; $('#formLogin').style.display = ''; });
+    $('#formForgot')?.addEventListener('submit', async (e) => { e.preventDefault(); forgotSubmit(); });
+    $('#btnForgotResend')?.addEventListener('click', () => forgotRequest(true));
     // Nouveau mot de passe (lien reçu par e-mail)
     $('#formRecovery')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2603,6 +2586,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       else if (b.dataset.mode) $('.mode-nav-btn[data-mode="' + b.dataset.mode + '"]')?.click();
     });
     $('#btnCreateUser')?.addEventListener('click', createUserAccount);
+    $('#btnTestMail')?.addEventListener('click', sendTestMail);
     $('#usersList')?.addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b) userAction(b); });
     $('#btnGateRefresh')?.addEventListener('click', () => refreshAccess(false));
     $('#btnGateLogout')?.addEventListener('click', async () => { await supabase.auth.signOut(); });
@@ -2805,10 +2789,110 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       let msg = data?.error;
       if (error && !msg) { try { msg = (await error.context?.json?.())?.error; } catch (_) {} }
       if (error || !data?.ok) throw new Error(msg || error?.message || 'Échec');
-      toast(`Compte créé pour ${email} ✓`, 'success', 4000);
+      // E-mail « compte activé » à l'utilisateur
+      let mailMsg = '';
+      try {
+        const r = await supabase.functions.invoke('notify-approved', { body: { user_id: data.id } });
+        let em = r.data?.error; if (r.error && !em) { try { em = (await r.error.context?.json?.())?.error; } catch (_) {} }
+        mailMsg = (!r.error && r.data?.ok) ? ' · e-mail envoyé' : ' · e-mail NON envoyé (' + mailErrText(em || 'network') + ')';
+      } catch (_) { mailMsg = ' · e-mail non envoyé'; }
+      toast(`Compte créé pour ${email} ✓${mailMsg}`, mailMsg.includes('NON') || mailMsg.includes('non') ? 'warning' : 'success', 9000);
       ['#newUserEmail', '#newUserPass'].forEach(i => { const el = $(i); if (el) el.value = ''; });
       loadUsers();
     } catch (e) { toast('Création impossible : ' + e.message, 'error', 5000); }
+  }
+
+  /* ----- Réinitialisation du mot de passe par code (e-mail) ----- */
+  let _fgStep = 1, _fgEmail = '', _fgTimer = null;
+  const FG_ERR = {
+    invalid_code: 'Code incorrect ou expiré. Vérifiez le code ou demandez-en un nouveau.',
+    too_many_attempts: 'Trop d\'essais. Cliquez sur « Renvoyer le code ».',
+    weak_password: 'Le mot de passe doit faire 8 caractères minimum.',
+    same_password: 'Choisissez un mot de passe différent de l\'ancien.',
+    invalid_email: 'Adresse e-mail invalide.',
+    smtp_auth_failed: 'L\'envoi d\'e-mails n\'est pas encore configuré (Gmail refuse l\'identifiant). Prévenez l\'administrateur.',
+    mail_failed: 'L\'e-mail n\'a pas pu être envoyé. Réessayez dans un instant.',
+    not_configured: 'L\'envoi d\'e-mails n\'est pas encore configuré. Contactez l\'administrateur.'
+  };
+  const mailErrText = c => ({
+    not_configured: 'Secrets manquants : ajoutez GMAIL_USER et GMAIL_APP_PASSWORD (Supabase › Edge Functions › Secrets).',
+    smtp_auth_failed: 'Gmail refuse l\'identifiant : vérifiez GMAIL_USER (adresse complète) et GMAIL_APP_PASSWORD (mot de passe d\'application, 16 caractères).',
+    mail_failed: 'L\'envoi a échoué, réessayez.'
+  }[c] || ('erreur : ' + c));
+
+  async function callReset(body) {
+    const { data, error } = await supabase.functions.invoke('password-reset', { body });
+    let msg = data?.error;
+    if (error && !msg) { try { msg = (await error.context?.json?.())?.error; } catch (_) {} }
+    if (error || !data?.ok) throw new Error(msg || 'network');
+    return data;
+  }
+
+  function resetForgot() {
+    _fgStep = 1; _fgEmail = ''; clearInterval(_fgTimer);
+    const st = $('#forgotStep2'); if (st) st.style.display = 'none';
+    const em = $('#forgotEmail'); if (em) em.readOnly = false;
+    const ok = $('#forgotOk'); if (ok) ok.style.display = 'none';
+    const t = $('#forgotBtnText'); if (t) t.textContent = 'Envoyer le code';
+    const hp = $('#forgotHelp'); if (hp) hp.textContent = 'Saisissez votre adresse e-mail : nous vous envoyons un code à 6 chiffres pour choisir un nouveau mot de passe.';
+    ['#forgotCode', '#forgotPw1', '#forgotPw2'].forEach(i => { const el = $(i); if (el) el.value = ''; });
+    clearAuthError('forgotError');
+  }
+
+  function startResendCooldown() {
+    const b = $('#btnForgotResend'); if (!b) return;
+    let left = 60; b.disabled = true; clearInterval(_fgTimer);
+    _fgTimer = setInterval(() => {
+      left--; b.textContent = left > 0 ? `Renvoyer le code (${left} s)` : 'Renvoyer le code';
+      if (left <= 0) { clearInterval(_fgTimer); b.disabled = false; }
+    }, 1000);
+    b.textContent = 'Renvoyer le code (60 s)';
+  }
+
+  async function forgotRequest(isResend = false) {
+    const email = (isResend ? _fgEmail : ($('#forgotEmail')?.value || '')).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showAuthError('forgotError', FG_ERR.invalid_email); return; }
+    setAuthLoading('btnForgotSend', true);
+    try {
+      await callReset({ action: 'request', email });
+      _fgEmail = email; _fgStep = 2;
+      $('#forgotEmail').value = email; $('#forgotEmail').readOnly = true;
+      $('#forgotStep2').style.display = '';
+      $('#forgotBtnText').textContent = 'Changer le mot de passe';
+      $('#forgotHelp').textContent = 'Entrez le code à 6 chiffres reçu par e-mail (pensez aux courriers indésirables), puis choisissez votre nouveau mot de passe.';
+      const ok = $('#forgotOk'); ok.textContent = `Si un compte existe pour ${email}, un code vient d'être envoyé. Il est valable 15 minutes.`; ok.style.display = 'block';
+      startResendCooldown(); $('#forgotCode')?.focus();
+    } catch (err) { showAuthError('forgotError', FG_ERR[err.message] || 'Impossible pour le moment, vérifiez votre connexion et réessayez.'); }
+    finally { setAuthLoading('btnForgotSend', false); }
+  }
+
+  async function forgotSubmit() {
+    if (_fgStep === 1) return forgotRequest(false);
+    const code = ($('#forgotCode')?.value || '').trim(), p1 = $('#forgotPw1')?.value || '', p2 = $('#forgotPw2')?.value || '';
+    if (!/^\d{6}$/.test(code)) { showAuthError('forgotError', 'Saisissez le code à 6 chiffres reçu par e-mail.'); return; }
+    if (p1.length < 8) { showAuthError('forgotError', FG_ERR.weak_password); return; }
+    if (p1 !== p2) { showAuthError('forgotError', 'Les deux mots de passe ne sont pas identiques.'); return; }
+    setAuthLoading('btnForgotSend', true);
+    try {
+      await callReset({ action: 'confirm', email: _fgEmail, code, password: p1 });
+      const email = _fgEmail; resetForgot();
+      $('#formForgot').style.display = 'none'; $('#formLogin').style.display = '';
+      if ($('#loginEmail')) $('#loginEmail').value = email; if ($('#loginPassword')) $('#loginPassword').value = '';
+      const n = $('#authNotice'); if (n) { n.textContent = '✅ Mot de passe modifié. Connectez-vous avec votre nouveau mot de passe.'; n.style.display = 'block'; }
+      toast('Mot de passe modifié ✓', 'success', 5000);
+    } catch (err) { showAuthError('forgotError', FG_ERR[err.message] || 'Impossible pour le moment, réessayez.'); }
+    finally { setAuthLoading('btnForgotSend', false); }
+  }
+
+  async function sendTestMail() {
+    const btn = $('#btnTestMail'); if (btn) btn.disabled = true;
+    try {
+      const { data, error } = await supabase.functions.invoke('notify-approved', { body: { test: true } });
+      let msg = data?.error; if (error && !msg) { try { msg = (await error.context?.json?.())?.error; } catch (_) {} }
+      if (error || !data?.ok) throw new Error(msg || 'network');
+      toast(`E-mail de test envoyé à ${data.to} ✓ Vérifiez votre boîte (et les indésirables).`, 'success', 7000);
+    } catch (e) { toast('Test échoué — ' + mailErrText(e.message), 'error', 9000); }
+    finally { if (btn) btn.disabled = false; }
   }
 
   function genPassword() {

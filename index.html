@@ -18,8 +18,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=9">
-  <link rel="stylesheet" href="theme.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="theme.css?v=10">
 </head>
 <body data-theme="blue" data-view="editor">
   <div class="app-shell">
@@ -773,6 +773,7 @@
                 <input type="number" id="newUserDocs" value="10" min="0" aria-label="Documents accordés" style="max-width:110px">
                 <button type="button" class="btn-settings-save" id="btnCreateUser">Créer le compte</button>
               </div>
+              <div class="code-row"><button type="button" class="welcome-btn" id="btnTestMail"><i class="fas fa-envelope"></i> Tester l'envoi d'e-mail (vers mon adresse)</button></div>
               <div class="users-list" id="usersList"></div>
             </div>
 
@@ -871,15 +872,30 @@
         </button>
       </form>
       <form class="auth-form" id="formForgot" novalidate style="display:none">
-        <p class="auth-help">Saisissez votre adresse e-mail : nous vous envoyons un lien pour choisir un nouveau mot de passe.</p>
+        <p class="auth-help" id="forgotHelp">Saisissez votre adresse e-mail : nous vous envoyons un code à 6 chiffres pour choisir un nouveau mot de passe.</p>
         <div class="auth-field">
           <label for="forgotEmail"><i class="fas fa-envelope"></i> Adresse e-mail</label>
           <input type="email" id="forgotEmail" placeholder="votre@email.com" autocomplete="email" required>
         </div>
+        <div id="forgotStep2" style="display:none">
+          <div class="auth-field">
+            <label for="forgotCode"><i class="fas fa-key"></i> Code reçu par e-mail</label>
+            <input type="text" id="forgotCode" class="otp-input" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="123456">
+          </div>
+          <div class="auth-field">
+            <label for="forgotPw1"><i class="fas fa-lock"></i> Nouveau mot de passe</label>
+            <div class="password-wrap"><input type="password" id="forgotPw1" autocomplete="new-password" placeholder="8 caractères minimum"><button type="button" class="toggle-pw" data-target="forgotPw1"><i class="fas fa-eye"></i></button></div>
+          </div>
+          <div class="auth-field">
+            <label for="forgotPw2"><i class="fas fa-lock"></i> Confirmer le mot de passe</label>
+            <div class="password-wrap"><input type="password" id="forgotPw2" autocomplete="new-password"><button type="button" class="toggle-pw" data-target="forgotPw2"><i class="fas fa-eye"></i></button></div>
+          </div>
+          <button type="button" class="auth-link" id="btnForgotResend">Renvoyer le code</button>
+        </div>
         <div class="auth-error" id="forgotError"></div>
         <div class="auth-success" id="forgotOk" role="status" style="display:none"></div>
         <button type="submit" class="auth-submit" id="btnForgotSend">
-          <span class="btn-text">Envoyer le lien</span>
+          <span class="btn-text" id="forgotBtnText">Envoyer le code</span>
           <i class="fas fa-spinner fa-spin btn-loader" style="display:none"></i>
         </button>
         <button type="button" class="auth-link" id="btnForgotBack">← Retour à la connexion</button>
@@ -969,7 +985,7 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-  <script src="script.js?v=9"></script>
+  <script src="script.js?v=10"></script>
   <script>if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); }</script>
 </body>
 </html>
