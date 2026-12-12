@@ -18,8 +18,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=8">
-  <link rel="stylesheet" href="theme.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="theme.css?v=9">
 </head>
 <body data-theme="blue" data-view="editor">
   <div class="app-shell">
@@ -731,6 +731,16 @@
               </div>
             </div>
 
+            <!-- Sécurité : changer mon mot de passe -->
+            <div class="settings-card settings-card-full">
+              <h3 class="settings-card-title"><i class="fas fa-shield-alt"></i> Sécurité — changer mon mot de passe</h3>
+              <div class="settings-row"><label for="pwCurrent">Mot de passe actuel</label><input type="password" id="pwCurrent" class="form-input" autocomplete="current-password"></div>
+              <div class="settings-row"><label for="pwNew">Nouveau mot de passe</label><input type="password" id="pwNew" class="form-input" autocomplete="new-password" placeholder="8 caractères minimum"></div>
+              <div class="settings-row"><label for="pwNew2">Confirmer le nouveau mot de passe</label><input type="password" id="pwNew2" class="form-input" autocomplete="new-password"></div>
+              <div class="code-row"><button type="button" class="btn-settings-save" id="btnChangePw">Changer mon mot de passe</button></div>
+              <p class="code-hint" id="pwMsg" aria-live="polite"></p>
+            </div>
+
             <!-- Code d'accès -->
             <div class="settings-card settings-card-full">
               <h3 class="settings-card-title"><i class="fas fa-key"></i> Code d'accès</h3>
@@ -853,12 +863,28 @@
             <button type="button" class="toggle-pw" data-target="loginPassword"><i class="fas fa-eye"></i></button>
           </div>
         </div>
+        <button type="button" class="auth-link" id="btnForgot">Mot de passe oublié ?</button>
         <div class="auth-error" id="loginError"></div>
         <button type="submit" class="auth-submit" id="btnLogin">
           <span class="btn-text">Se connecter</span>
           <i class="fas fa-spinner fa-spin btn-loader" style="display:none"></i>
         </button>
       </form>
+      <form class="auth-form" id="formForgot" novalidate style="display:none">
+        <p class="auth-help">Saisissez votre adresse e-mail : nous vous envoyons un lien pour choisir un nouveau mot de passe.</p>
+        <div class="auth-field">
+          <label for="forgotEmail"><i class="fas fa-envelope"></i> Adresse e-mail</label>
+          <input type="email" id="forgotEmail" placeholder="votre@email.com" autocomplete="email" required>
+        </div>
+        <div class="auth-error" id="forgotError"></div>
+        <div class="auth-success" id="forgotOk" role="status" style="display:none"></div>
+        <button type="submit" class="auth-submit" id="btnForgotSend">
+          <span class="btn-text">Envoyer le lien</span>
+          <i class="fas fa-spinner fa-spin btn-loader" style="display:none"></i>
+        </button>
+        <button type="button" class="auth-link" id="btnForgotBack">← Retour à la connexion</button>
+      </form>
+
       <form class="auth-form" id="formRegister" novalidate style="display:none">
         <div class="auth-field">
           <label for="regEmail"><i class="fas fa-envelope"></i> Adresse e-mail</label>
@@ -889,6 +915,19 @@
   </div>
 
   <!-- LIMIT MODAL -->
+  <!-- Nouveau mot de passe (après clic sur le lien reçu par email) -->
+  <div class="gate-overlay" id="recoveryOverlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="recTitle">
+    <form class="gate-card" id="formRecovery" novalidate>
+      <h2 id="recTitle" class="gate-h">Choisissez un nouveau mot de passe</h2>
+      <div class="auth-field"><label for="recPw1"><i class="fas fa-lock"></i> Nouveau mot de passe</label>
+        <div class="password-wrap"><input type="password" id="recPw1" autocomplete="new-password" placeholder="8 caractères minimum"><button type="button" class="toggle-pw" data-target="recPw1"><i class="fas fa-eye"></i></button></div></div>
+      <div class="auth-field"><label for="recPw2"><i class="fas fa-lock"></i> Confirmer</label>
+        <div class="password-wrap"><input type="password" id="recPw2" autocomplete="new-password"><button type="button" class="toggle-pw" data-target="recPw2"><i class="fas fa-eye"></i></button></div></div>
+      <div class="auth-error" id="recError"></div>
+      <button type="submit" class="auth-submit" id="btnRecSave"><span class="btn-text">Enregistrer le mot de passe</span><i class="fas fa-spinner fa-spin btn-loader" style="display:none"></i></button>
+    </form>
+  </div>
+
   <!-- Écran bloquant : compte non validé / bloqué -->
   <div class="gate-overlay" id="accessGate" style="display:none" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
     <div class="gate-card">
@@ -930,7 +969,7 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-  <script src="script.js?v=8"></script>
+  <script src="script.js?v=9"></script>
   <script>if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); }</script>
 </body>
 </html>

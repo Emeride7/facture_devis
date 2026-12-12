@@ -2462,6 +2462,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       $('#tabRegister').classList.remove('active');
       $('#formLogin').style.display    = '';
       $('#formRegister').style.display = 'none';
+      $('#formForgot').style.display   = 'none';
       clearAuthError('loginError');
     });
 
@@ -2470,8 +2471,55 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       $('#tabLogin').classList.remove('active');
       $('#formRegister').style.display = '';
       $('#formLogin').style.display    = 'none';
+      $('#formForgot').style.display   = 'none';
       clearAuthError('registerError');
     });
+
+    // Mot de passe oublié
+    $('#btnForgot')?.addEventListener('click', () => {
+      $('#formLogin').style.display = 'none'; $('#formForgot').style.display = '';
+      const le = $('#loginEmail')?.value; if (le && $('#forgotEmail')) $('#forgotEmail').value = le;
+      $('#forgotOk').style.display = 'none'; clearAuthError('forgotError');
+    });
+    $('#btnForgotBack')?.addEventListener('click', () => { $('#formForgot').style.display = 'none'; $('#formLogin').style.display = ''; });
+    $('#formForgot')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = ($('#forgotEmail')?.value || '').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showAuthError('forgotError', 'Saisissez une adresse e-mail valide.'); return; }
+      setAuthLoading('btnForgotSend', true);
+      try {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+        if (error) throw error;
+        const ok = $('#forgotOk');
+        ok.textContent = 'Si un compte existe avec cette adresse, un e-mail vient d\'être envoyé. Vérifiez aussi vos courriers indésirables. Le lien reste valable 1 heure.';
+        ok.style.display = 'block';
+        const b = $('#btnForgotSend'); if (b) { b.disabled = true; setTimeout(() => { b.disabled = false; }, 60000); }
+      } catch (err) {
+        const m = String(err?.message || '');
+        showAuthError('forgotError', /rate|seconds|too many/i.test(m) ? 'Trop de demandes. Patientez une minute puis réessayez.'
+          : /sending|smtp|mail/i.test(m) ? "L'envoi d'e-mails ne fonctionne pas pour le moment. Contactez l'administrateur : il peut définir un nouveau mot de passe pour vous."
+          : 'Impossible d\'envoyer le lien : ' + m);
+      } finally { setAuthLoading('btnForgotSend', false); }
+    });
+    // Nouveau mot de passe (lien reçu par e-mail)
+    $('#formRecovery')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const p1 = $('#recPw1')?.value || '', p2 = $('#recPw2')?.value || '';
+      if (p1.length < 8) { showAuthError('recError', 'Le mot de passe doit faire 8 caractères minimum.'); return; }
+      if (p1 !== p2) { showAuthError('recError', 'Les deux mots de passe ne sont pas identiques.'); return; }
+      setAuthLoading('btnRecSave', true);
+      try {
+        const { error } = await supabase.auth.updateUser({ password: p1 });
+        if (error) throw error;
+        state.recovering = false;
+        history.replaceState(null, '', location.pathname);
+        $('#recoveryOverlay').style.display = 'none';
+        toast('Mot de passe modifié ✓ Vous êtes connecté.', 'success', 5000);
+        const { data } = await supabase.auth.getSession(); onAuthStateChange(data?.session ?? null);
+      } catch (err) { showAuthError('recError', /same|different/i.test(err?.message || '') ? "Choisissez un mot de passe différent de l'ancien." : 'Impossible de modifier le mot de passe : ' + (err?.message || 'erreur')); }
+      finally { setAuthLoading('btnRecSave', false); }
+    });
+    $('#btnChangePw')?.addEventListener('click', changePassword);
 
     $$('.toggle-pw').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2700,6 +2748,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
         u.access_status === 'active' ? btn('docs', '+ Documents', u) : '',
         u.access_status === 'pending' ? btn('reject', 'Refuser', u) : '',
         u.access_status === 'active' ? btn('reject', 'Bloquer', u) : '',
+        btn('pw', 'Mot de passe', u),
         btn('delete', 'Retirer', u, 'danger')].join('')}</div></div>`).join('') || '<p class="code-hint">Aucun utilisateur.</p>';
       return pend;
     } catch (e) { box.innerHTML = '<p class="code-hint">Liste indisponible.</p>'; return 0; }
@@ -2729,6 +2778,15 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       } else if (act === 'reject') {
         if (!confirm(`Bloquer l'accès de ${btn.dataset.email} ?`)) return;
         r = await supabase.rpc('admin_update_user', { p_user: id, p_status: 'rejected', p_add_docs: 0 });
+      } else if (act === 'pw') {
+        const pw = prompt(`Nouveau mot de passe pour ${btn.dataset.email} (8 caractères minimum).\nVous pouvez garder celui proposé :`, genPassword());
+        if (pw === null) return;
+        if (pw.length < 8) { toast('8 caractères minimum', 'error'); return; }
+        const { data, error } = await supabase.functions.invoke('admin-set-password', { body: { user_id: id, password: pw } });
+        let msg = data?.error; if (error && !msg) { try { msg = (await error.context?.json?.())?.error; } catch (_) {} }
+        if (error || !data?.ok) throw new Error(msg || error?.message || 'Échec');
+        try { await navigator.clipboard.writeText(pw); } catch (_) {}
+        toast(`Mot de passe défini pour ${btn.dataset.email} (copié). Transmettez-le-lui.`, 'success', 8000); return;
       } else if (act === 'delete') {
         if (!confirm(`Retirer définitivement ${btn.dataset.email} et tous ses documents ?`)) return;
         r = await supabase.rpc('admin_delete_user', { p_user: id });
@@ -2753,7 +2811,40 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     } catch (e) { toast('Création impossible : ' + e.message, 'error', 5000); }
   }
 
+  function genPassword() {
+    const A = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const r = new Uint32Array(10); (window.crypto || {}).getRandomValues ? window.crypto.getRandomValues(r) : r.forEach((_, i) => { r[i] = Math.floor(Math.random() * 4294967295); });
+    return Array.from(r, v => A[v % A.length]).join('');
+  }
+
+  function showRecovery() {
+    const a = $('#authOverlay'); if (a) a.style.display = 'none';
+    const o = $('#recoveryOverlay'); if (o) o.style.display = 'flex';
+  }
+
+  async function changePassword() {
+    const cur = $('#pwCurrent')?.value || '', p1 = $('#pwNew')?.value || '', p2 = $('#pwNew2')?.value || '', msg = $('#pwMsg');
+    const say = (t, ok) => { if (msg) { msg.textContent = t; msg.style.color = ok ? '#047857' : '#b91c1c'; } };
+    if (!cur) return say('Saisissez votre mot de passe actuel.');
+    if (p1.length < 8) return say('Le nouveau mot de passe doit faire 8 caractères minimum.');
+    if (p1 !== p2) return say('Les deux nouveaux mots de passe ne sont pas identiques.');
+    if (p1 === cur) return say("Le nouveau mot de passe doit être différent de l'ancien.");
+    const btn = $('#btnChangePw'); if (btn) btn.disabled = true;
+    try {
+      state.pwCheck = true;   // la vérification ne doit pas relancer toute l'application
+      const { error: e1 } = await supabase.auth.signInWithPassword({ email: state.currentUser.email, password: cur });
+      if (e1) { say('Mot de passe actuel incorrect.'); return; }
+      const { error: e2 } = await supabase.auth.updateUser({ password: p1 });
+      if (e2) { say(/same|different/i.test(e2.message) ? "Choisissez un mot de passe différent de l'ancien." : 'Changement impossible : ' + e2.message); return; }
+      ['#pwCurrent', '#pwNew', '#pwNew2'].forEach(i => { const el = $(i); if (el) el.value = ''; });
+      say('Mot de passe modifié ✓', true); toast('Mot de passe modifié ✓', 'success');
+    } catch (e) { say('Changement impossible, réessayez.'); }
+    finally { state.pwCheck = false; if (btn) btn.disabled = false; }
+  }
+
   function onAuthStateChange(session) {
+    if (state.pwCheck) return;                                   // vérification du mot de passe actuel en cours
+    if (state.recovering && session?.user) { state.currentUser = session.user; showRecovery(); return; }
     if (session?.user) {
       state.currentUser = session.user;
       showApp();
@@ -2840,10 +2931,15 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     bindSettingsEvents();
 
     try {
-      supabase.auth.onAuthStateChange((_event, session) => onAuthStateChange(session));
+      if (/type=recovery/.test(location.hash)) state.recovering = true;
+      supabase.auth.onAuthStateChange((event, session) => { if (event === 'PASSWORD_RECOVERY') state.recovering = true; onAuthStateChange(session); });
       const { data, error } = await supabase.auth.getSession();
       if (error) throw error;
       onAuthStateChange(data?.session ?? null);
+      if (/error_code=otp_expired|error=access_denied/.test(location.hash)) {
+        history.replaceState(null, '', location.pathname);
+        showAuthError('loginError', 'Ce lien a expiré ou a déjà été utilisé. Cliquez sur « Mot de passe oublié ? » pour en recevoir un nouveau.');
+      }
     } catch (err) {
       console.error('Auth init:', err);
       // Mode offline — initialiser l'app quand même

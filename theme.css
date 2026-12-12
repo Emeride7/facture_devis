@@ -156,3 +156,9 @@ html[data-theme="dark"] .editor-tabs{background:#1f2937}html[data-theme="dark"] 
 html[data-theme="dark"] .dashboard-welcome{background:#0f2a24;border-color:#065f46}html[data-theme="dark"] .dashboard-welcome h2{color:#6ee7b7}html[data-theme="dark"] .dashboard-welcome p{color:#cbd5e1}
 html[data-theme="dark"] .user-row,html[data-theme="dark"] .code-item{border-color:#263244}
 html[data-theme="dark"] .a4{background:#fff;color:#0f172a}   /* l'aperçu reste une feuille blanche */
+
+/* Mot de passe oublié / changement */
+.auth-link{background:none;border:0;color:#047857;font:600 .85rem 'DM Sans',sans-serif;cursor:pointer;min-height:44px;padding:0;text-align:left;text-decoration:underline;text-underline-offset:3px}
+.auth-help{margin:0 0 .75rem;font-size:.88rem;color:#475569;line-height:1.5}
+.auth-success{background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;border-radius:10px;padding:.75rem 1rem;font-size:.88rem;line-height:1.45;margin:0 0 .75rem}
+html[data-theme="dark"] .auth-help{color:#94a3b8}html[data-theme="dark"] .auth-success{background:#0f2a24;border-color:#065f46;color:#6ee7b7}
