@@ -164,3 +164,44 @@ html[data-theme="dark"] .a4{background:#fff;color:#0f172a}   /* l'aperçu reste 
 html[data-theme="dark"] .auth-help{color:#94a3b8}html[data-theme="dark"] .auth-success{background:#0f2a24;border-color:#065f46;color:#6ee7b7}
 
 .otp-input{letter-spacing:.5em;text-align:center;font:700 1.4rem 'IBM Plex Mono',monospace}
+
+/* WhatsApp + hors ligne */
+.mab-wa{background:#075e54!important;border-color:#075e54!important;color:#fff!important}
+.btn-wa{color:#075e54}.btn-wa i{color:#128c7e}
+.hc-btn-wa{color:#075e54}
+.net-badge{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);right:8px;z-index:9000;padding:.35rem .8rem;border-radius:99px;font:700 .78rem 'DM Sans',sans-serif;box-shadow:0 2px 8px rgba(15,23,42,.18)}
+.net-badge.off{background:#fef3c7;color:#92400e;border:1px solid #f59e0b}
+.net-badge.sync{background:#dbeafe;color:#1e40af;border:1px solid #93c5fd}
+
+/* Bandeau d'installation */
+.install-banner{display:flex;gap:.75rem 1rem;justify-content:space-between;align-items:center;flex-wrap:wrap;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:14px;padding:.9rem 1.1rem;margin-bottom:1rem}
+.install-text{display:flex;flex-direction:column;gap:2px;min-width:0}.install-text strong{color:#065f46}.install-text span{font-size:.85rem;color:#334155}
+.install-actions{display:flex;gap:.5rem}.install-actions .btn-settings-save,.install-actions .welcome-btn{min-height:44px}
+html[data-theme="dark"] .install-banner{background:#0f2a24;border-color:#065f46}html[data-theme="dark"] .install-text span{color:#cbd5e1}html[data-theme="dark"] .install-text strong{color:#6ee7b7}
+
+/* ===== Bordereau de livraison ===== */
+body[data-docmode="bordereau"] .bl-hide{display:none!important}
+.items-table:not(.bl-mode) .col-prev,.items-table:not(.bl-mode) .col-delivered{display:none}
+.items-table.bl-mode .col-price{display:none}
+.items-table th.col-prev,.items-table th.col-delivered,.items-table td.col-prev,.items-table td.col-delivered{text-align:right}
+.btn-bl{color:#b45309}.btn-bl i{color:#d97706}.hc-btn-bl{color:#b45309}
+.pv-two{display:grid;grid-template-columns:1fr 1fr;gap:2cqw;margin-top:1cqw}
+.pv-sigs{margin-top:4cqw;display:grid;grid-template-columns:1fr 1fr;gap:3cqw}
+.pv-sigs>div{border:1px solid var(--border);border-radius:1cqw;min-height:15cqw;padding:2cqw;display:flex;flex-direction:column;justify-content:space-between}
+.pv-sigs b{font-size:.85em;letter-spacing:.05em;color:var(--acc,#047857)}.pv-sigs span{font-size:.8em;color:#64748b}
+.dashboard-kpis{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))!important}
+@media(max-width:1024px){
+  .items-table.bl-mode tbody tr{grid-template-columns:28px 1fr 1fr 1fr 1fr auto!important}
+  .items-table.bl-mode tbody tr td.col-designation{grid-column:2 / span 4!important}
+  .items-table.bl-mode tbody tr td.col-qty,.items-table.bl-mode tbody tr td.col-prev,.items-table.bl-mode tbody tr td.col-delivered,.items-table.bl-mode tbody tr td.line-total-cell{grid-row:2!important;display:flex!important;flex-direction:column;align-items:stretch!important;gap:2px;justify-self:stretch!important;width:auto}
+  .items-table.bl-mode tbody tr td.col-qty{grid-column:2!important}
+  .items-table.bl-mode tbody tr td.col-prev{grid-column:3!important}
+  .items-table.bl-mode tbody tr td.col-delivered{grid-column:4!important}
+  .items-table.bl-mode tbody tr td.line-total-cell{grid-column:5!important;text-align:center;font-weight:700;color:var(--primary)}
+  .items-table.bl-mode tbody tr td.col-qty::before{content:'Commandé'!important}
+  .items-table.bl-mode tbody tr td.col-prev::before{content:'Déjà livré'}
+  .items-table.bl-mode tbody tr td.col-delivered::before{content:'Livré'}
+  .items-table.bl-mode tbody tr td.line-total-cell::before{content:'Reste'!important}
+  .items-table.bl-mode tbody tr td::before{font-size:.68rem;color:var(--text-light);white-space:nowrap}
+  .items-table.bl-mode tbody tr td.col-price{display:none!important}
+}

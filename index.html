@@ -18,8 +18,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=10">
-  <link rel="stylesheet" href="theme.css?v=10">
+  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="theme.css?v=13">
 </head>
 <body data-theme="blue" data-view="editor">
   <div class="app-shell">
@@ -87,6 +87,10 @@
           <i class="fas fa-file-invoice-dollar"></i>
           <span>Facture</span>
         </button>
+        <button type="button" class="sidebar-nav-item mode-nav-btn" id="navBordereau" data-mode="bordereau" title="Bordereau de livraison">
+          <i class="fas fa-truck"></i>
+          <span>Bordereau</span>
+        </button>
 
         <div class="sidebar-nav-label">Administration</div>
         <button type="button" class="sidebar-nav-item" id="navSettings" data-view="settings" title="Mon entreprise">
@@ -144,6 +148,14 @@
             <button type="button" class="btn-top keep btn-logout-top" id="btnLogoutTop" title="Se déconnecter" aria-label="Se déconnecter">
               <i class="fas fa-sign-out-alt"></i>
             </button>
+            <button type="button" class="btn-top btn-bl" id="btnMakeBL" title="Créer un bordereau de livraison à partir de ce document">
+              <i class="fas fa-truck"></i>
+              <span class="btn-top-label">Bordereau</span>
+            </button>
+            <button type="button" class="btn-top btn-wa" id="btnWhatsApp" title="Envoyer au client par WhatsApp">
+              <i class="fab fa-whatsapp"></i>
+              <span class="btn-top-label">WhatsApp</span>
+            </button>
             <button type="button" class="btn-top btn-pdf" id="btnPdf" title="Exporter en PDF">
               <i class="fas fa-file-pdf"></i>
               <span class="btn-top-label">PDF</span>
@@ -170,6 +182,14 @@
               </div>
             </div>
 
+            <div class="install-banner" id="installBanner" style="display:none" role="region" aria-label="Installer l'application">
+              <div class="install-text"><strong>📲 Installez ProGestion sur votre téléphone</strong><span id="installHint">Accès direct depuis l'écran d'accueil, même sans réseau.</span></div>
+              <div class="install-actions">
+                <button type="button" class="btn-settings-save" id="btnInstall">Installer</button>
+                <button type="button" class="welcome-btn" id="btnInstallLater">Plus tard</button>
+              </div>
+            </div>
+
             <div class="dashboard-welcome" id="dashboardWelcome" style="display:none">
               <h2>Bienvenue sur ProGestion 👋</h2>
               <p>Créez votre premier document en 2 minutes. Commencez par renseigner « Mon entreprise » : vos informations seront reprises sur chaque PDF.</p>
@@ -185,6 +205,7 @@
               <article class="kpi-card card-surface"><span>Reste à encaisser</span><strong id="kpiRemaining">0 CFA</strong><small id="kpiRemainingSub">Sur 0 facture émise</small></article>
               <article class="kpi-card card-surface"><span>Devis émis</span><strong id="kpiQuotes">0</strong><small id="kpiQuotesSub">0 devis</small></article>
               <article class="kpi-card card-surface"><span>Conversion devis</span><strong id="kpiConversion">0%</strong><small>Devis acceptés, facturés ou payés</small></article>
+              <article class="kpi-card card-surface"><span>Bordereaux de livraison</span><strong id="kpiDeliveries">0</strong><small id="kpiDeliveriesSub">0 livraison partielle</small></article>
             </div>
 
             <div class="dashboard-grid">
@@ -320,6 +341,18 @@
                         <label for="docValidity">Valide jusqu'au</label>
                         <input type="date" class="ref-input" id="docValidity">
                       </div>
+                      <div class="ref-field ref-field-full bl-only" style="display:none">
+                        <label for="blRef">Référence (facture / devis)</label>
+                        <input type="text" class="ref-input" id="blRef" placeholder="Ex : F26-0007">
+                      </div>
+                      <div class="ref-field ref-field-full bl-only" style="display:none">
+                        <label for="deliveryAddress">Adresse de livraison</label>
+                        <input type="text" class="ref-input" id="deliveryAddress" placeholder="Lieu de livraison">
+                      </div>
+                      <div class="ref-field ref-field-full bl-only" style="display:none">
+                        <label for="carrier">Livreur / transporteur</label>
+                        <input type="text" class="ref-input" id="carrier" placeholder="Nom du livreur ou de la société">
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -370,9 +403,11 @@
                         <tr>
                           <th class="col-drag" aria-label="Réorganiser"></th>
                           <th class="col-designation">Désignation</th>
-                          <th class="col-qty">Qté</th>
+                          <th class="col-qty" id="thQty">Qté</th>
+                          <th class="col-prev">Déjà livré</th>
+                          <th class="col-delivered">Livré ce jour</th>
                           <th class="col-price">Prix unitaire HT</th>
-                          <th class="col-total">Total HT</th>
+                          <th class="col-total" id="thTotal">Total HT</th>
                           <th class="col-actions" aria-label="Actions"></th>
                         </tr>
                       </thead>
@@ -388,7 +423,7 @@
               <aside class="editor-side-column">
                 <article class="section-card a4-card"><div class="a4-label">Aperçu A4 en direct</div><div class="a4"><div class="pv" id="a4Preview"></div></div></article>
                 <!-- Paiement -->
-                <article class="section-card payment-card">
+                <article class="section-card payment-card bl-hide">
                   <div class="section-title-row">
                     <div>
                       <span class="eyebrow">Paiement</span>
@@ -443,7 +478,7 @@
                 </article>
 
                 <!-- Totaux -->
-                <article class="section-card totals-card">
+                <article class="section-card totals-card bl-hide">
                   <div class="section-title-row">
                     <div>
                       <span class="eyebrow">Totaux</span>
@@ -485,7 +520,7 @@
                   <div class="section-title-row">
                     <div>
                       <span class="eyebrow">Notes</span>
-                      <h3>Conditions commerciales</h3>
+                      <h3 id="notesTitle">Conditions commerciales</h3>
                     </div>
                   </div>
                   <textarea class="notes-textarea" id="docNotes" rows="4" placeholder="Conditions de paiement, délais, mentions légales…"></textarea>
@@ -556,6 +591,7 @@
                 <option value="">Tous les types</option>
                 <option value="devis">Devis</option>
                 <option value="facture">Facture</option>
+                <option value="bordereau">Bordereau de livraison</option>
               </select>
               <select id="filterStatus" class="filter-select">
                 <option value="">Tous les statuts</option>
@@ -564,6 +600,8 @@
                 <option value="accepted">Accepté</option>
                 <option value="invoiced">Facturé</option>
                 <option value="paid">Payée</option>
+                <option value="partial">Livraison partielle</option>
+                <option value="delivered">Livré</option>
                 <option value="refused">Refusé</option>
                 <option value="expired">Expiré</option>
               </select>
@@ -788,9 +826,12 @@
   </div>
 
   <!-- MOBILE BOTTOM NAV -->
+  <div class="net-badge" id="netBadge" role="status" aria-live="polite" style="display:none"></div>
+
   <div class="mobile-action-bar" id="mobileActionBar">
     <button type="button" class="mab-save" id="mabSave"><i class="fas fa-save"></i> Enregistrer</button>
     <button type="button" class="mab-pdf" id="mabPdf"><i class="fas fa-file-pdf"></i> PDF</button>
+    <button type="button" class="mab-wa" id="mabWa" aria-label="Envoyer par WhatsApp"><i class="fab fa-whatsapp"></i> WhatsApp</button>
   </div>
 
   <nav class="mobile-bottom-nav" id="mobileBottomNav">
@@ -810,6 +851,9 @@
     </button>
     <button type="button" class="mbn-type-popup-option" data-mode="facture">
       <i class="fas fa-file-invoice-dollar"></i><span>Facture</span>
+    </button>
+    <button type="button" class="mbn-type-popup-option" data-mode="bordereau">
+      <i class="fas fa-truck"></i><span>Bordereau</span>
     </button>
   </div>
 
@@ -985,7 +1029,7 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-  <script src="script.js?v=10"></script>
-  <script>if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); }</script>
+  <script src="script.js?v=13"></script>
+  <script>if ('serviceWorker' in navigator && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) { window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); }</script>
 </body>
 </html>

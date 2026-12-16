@@ -56,7 +56,8 @@
 
   const MODES = {
     devis:    { label: 'DEVIS',     prefix: 'D', hasValidity: true  },
-    facture:  { label: 'FACTURE',   prefix: 'F', hasValidity: false }
+    facture:  { label: 'FACTURE',   prefix: 'F', hasValidity: false },
+    bordereau: { label: 'BORDEREAU DE LIVRAISON', prefix: 'BL', hasValidity: false }
   };
 
   const STATUS_LABELS = {
@@ -65,6 +66,8 @@
     accepted: { label: 'Accepté',   icon: '✅', cls: 'status-accepted' },
     invoiced: { label: 'Facturé',   icon: '💰', cls: 'status-invoiced' },
     paid:     { label: 'Payée',     icon: '💳', cls: 'status-paid'     },
+    partial:  { label: 'Livraison partielle', icon: '⏳', cls: 'status-sent' },
+    delivered:{ label: 'Livré',     icon: '📦', cls: 'status-paid'     },
     refused:  { label: 'Refusé',    icon: '❌', cls: 'status-refused'  },
     expired:  { label: 'Expiré',    icon: '⏰', cls: 'status-expired'  }
   };
@@ -95,6 +98,34 @@
   /* ============================================================
      UTILITAIRES
      ============================================================ */
+  // ----- Application Android (Capacitor) : partage natif du PDF -----
+  const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+
+  async function nativeShareFile(blob, filename, text) {
+    const { Filesystem, Share } = window.Capacitor.Plugins;
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    const w = await Filesystem.writeFile({ path: filename, data: btoa(bin), directory: 'CACHE' });
+    await Share.share({ title: filename, text: text || '', files: [w.uri], dialogTitle: 'Envoyer ou enregistrer le document' });
+  }
+
+  // ----- Installation de l'application (navigateur) -----
+  let _deferredInstall = null;
+  const isStandalone = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  function showInstallBanner(ios) {
+    if (isNative() || isStandalone()) return;
+    try { if (window.localStorage.getItem('pg_install_dismissed')) return; } catch (_) {}
+    const b = document.getElementById('installBanner'); if (!b) return;
+    if (ios) {
+      const hint = document.getElementById('installHint'); if (hint) hint.textContent = "Dans Safari : touchez « Partager », puis « Sur l'écran d'accueil ».";
+      const bi = document.getElementById('btnInstall'); if (bi) bi.style.display = 'none';
+    }
+    b.style.display = '';
+  }
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _deferredInstall = e; showInstallBanner(false); });
+  window.addEventListener('appinstalled', () => { _deferredInstall = null; const b = document.getElementById('installBanner'); if (b) b.style.display = 'none'; });
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent || '') && !isStandalone()) document.addEventListener('DOMContentLoaded', () => showInstallBanner(true));
+
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
     const i = document.querySelector('#btnTheme i'); if (i) i.className = t === 'dark' ? 'fas fa-sun' : 'fas fa-moon';
@@ -509,20 +540,23 @@
   let _syncTimer = null;
   function pushUserData() {
     if (!state.currentUser) return;
+    safeSet('pg_userdata_dirty', '1');
     clearTimeout(_syncTimer);
     _syncTimer = setTimeout(async () => {
       try {
-        await supabase.from('user_data').upsert({
+        const r = await supabase.from('user_data').upsert({
           user_id: state.currentUser.id,
           settings: state.settings, clients: getClients(), articles: getArticles(), counters: getCounters(),
           updated_at: new Date().toISOString()
         });
+        if (!r?.error) window.localStorage.removeItem('pg_userdata_dirty');
       } catch (e) { console.warn('Sync user_data:', e); }
     }, 1500);
   }
 
   async function pullUserData() {
     if (!state.currentUser) return;
+    if (window.localStorage.getItem('pg_userdata_dirty')) { pushUserData(); return; }   // modifications locales non envoyées : on les garde
     try {
       const { data, error } = await supabase.from('user_data').select('*').eq('user_id', state.currentUser.id).maybeSingle();
       if (error || !data) { pushUserData(); return; }
@@ -785,20 +819,115 @@
     const vc = $('#validityContainer');
     if (vc) vc.style.display = hasValidity ? '' : 'none';
 
+    // Bordereau de livraison : champs, colonnes et statuts adaptés
+    const isBL = mode === 'bordereau';
+    $('#navBordereau')?.classList[isBL ? 'add' : 'remove']('active');
+    document.body.dataset.docmode = mode;
+    $('#itemsTable')?.classList.toggle('bl-mode', isBL);
+    $$('.bl-only').forEach(el => { el.style.display = isBL ? '' : 'none'; });
+    const thQ = $('#thQty'), thT = $('#thTotal');
+    if (thQ) thQ.textContent = isBL ? 'Qté commandée' : 'Qté';
+    if (thT) thT.textContent = isBL ? 'Reste' : 'Total HT';
+    const nt = $('#notesTitle'); if (nt) nt.textContent = isBL ? 'Observations' : 'Conditions commerciales';
+    const nta = $('#docNotes'); if (nta && !nta.dataset.ph) nta.dataset.ph = nta.placeholder;
+    if (nta) nta.placeholder = isBL ? 'Observations : état des colis, réserves, remarques du client…' : nta.dataset.ph;
+    const mk = $('#btnMakeBL'); if (mk) mk.style.display = isBL ? 'none' : '';
+    const sel = $('#docStatus');
+    if (sel) {
+      if (!state._statusOptsHTML) state._statusOptsHTML = sel.innerHTML;
+      sel.innerHTML = isBL
+        ? '<option value="draft">📝 Préparé</option><option value="partial">⏳ Livraison partielle</option><option value="delivered">📦 Livré</option>'
+        : state._statusOptsHTML;
+      const keep = [...sel.options].some(o => o.value === (state.docStatus || 'draft')) ? (state.docStatus || 'draft') : 'draft';
+      sel.value = keep; sel.dataset.val = keep; state.docStatus = keep;
+    }
+    recalculate();
+
     // Sync mobile type popup button + options
     $$('.mbn-type-popup-option').forEach(b => {
       b.classList[b.dataset.mode === mode ? 'add' : 'remove']('active');
     });
     const mbnLbl = $('#mbnTypeLabel');
-    const modeDisplayName = label === 'PRO FORMA' ? 'Pro Forma' : label.charAt(0) + label.slice(1).toLowerCase();
+    const modeDisplayName = mode === 'bordereau' ? 'Bordereau' : label.charAt(0) + label.slice(1).toLowerCase();
     if (mbnLbl) mbnLbl.textContent = modeDisplayName;
     const mbnTypeIcon = $('#mbnTypeIcon');
-    const iconMap = { devis: 'fa-file-alt', facture: 'fa-file-invoice-dollar', proforma: 'fa-file-invoice' };
+    const iconMap = { devis: 'fa-file-alt', facture: 'fa-file-invoice-dollar', bordereau: 'fa-truck' };
     if (mbnTypeIcon) { mbnTypeIcon.className = 'fas ' + (iconMap[mode] || 'fa-file-alt'); }
     const mbnTypeBtn2 = $('#mbnTypeBtn');
     if (mbnTypeBtn2) mbnTypeBtn2.classList[mode !== 'devis' ? 'add' : 'remove']('type-active');
 
     updateBreadcrumb();
+  }
+
+  /* ============================================================
+     BORDEREAU DE LIVRAISON : création depuis une facture / un devis, suivi des livraisons partielles
+     ============================================================ */
+  // Quantités déjà livrées pour un document source, par ligne (hors bordereau en cours d'édition)
+  function deliveredMap(refMode, refNumber, excludeBlNumber) {
+    const map = {};
+    getHistory().forEach(b => {
+      if (b.mode !== 'bordereau' || !b.refDoc || b.refDoc.mode !== refMode || b.refDoc.docNumber !== refNumber) return;
+      if (excludeBlNumber && b.docNumber === excludeBlNumber) return;
+      (b.items || []).forEach(it => { if (it.srcId) map[it.srcId] = (map[it.srcId] || 0) + num(it.delivered); });
+    });
+    return map;
+  }
+
+  function deliveryProgress(item) {
+    if (item.mode === 'bordereau') return null;
+    const bls = getHistory().filter(b => b.mode === 'bordereau' && b.refDoc && b.refDoc.mode === item.mode && b.refDoc.docNumber === item.docNumber);
+    if (!bls.length) return null;
+    const ordered = (item.items || []).reduce((t, it) => t + num(it.qty), 0);
+    const delivered = bls.reduce((t, b) => t + (b.items || []).reduce((x, it) => x + num(it.delivered), 0), 0);
+    return { ordered, delivered, count: bls.length };
+  }
+
+  function blAutoStatus(d) {
+    const items = d.items || [];
+    const done = items.reduce((t, it) => t + num(it.prev) + num(it.delivered), 0);
+    const rest = items.reduce((t, it) => t + Math.max(0, num(it.qty) - num(it.prev) - num(it.delivered)), 0);
+    if (done <= 0) return 'draft';
+    return rest > 0 ? 'partial' : 'delivered';
+  }
+
+  function createDeliveryFrom(src) {
+    if (!src || !(src.items || []).some(it => (it.designation || '').trim() || num(it.qty))) { toast('Ajoutez d\'abord des lignes au document', 'error'); return; }
+    const done = deliveredMap(src.mode, src.docNumber, null);
+    const items = src.items.map(it => {
+      const prev = Math.min(num(it.qty), done[it.id] || 0);
+      return { id: uid(), srcId: it.id, designation: it.designation, qty: num(it.qty), price: num(it.price), prev, delivered: Math.max(0, num(it.qty) - prev) };
+    });
+    const refLabel = (MODES[src.mode]?.label || '').charAt(0) + (MODES[src.mode]?.label || '').slice(1).toLowerCase();
+    const data = {
+      id: uid(), mode: 'bordereau', docStatus: 'draft',
+      docNumber: peekNextNumber('bordereau'), docDate: todayISO(),
+      blRef: `${refLabel} n° ${src.docNumber}`, refDoc: { mode: src.mode, docNumber: src.docNumber, id: src.id || null },
+      deliveryAddress: [src.client?.address, src.client?.extra].filter(Boolean).join(', '), carrier: '', notes: '',
+      emitter: src.emitter, client: src.client, signatoryName: src.signatoryName, signatoryRole: src.signatoryRole, placeOfIssue: src.placeOfIssue,
+      logo: src.logo || null, sigImg: src.sigImg || null, currency: src.currency, items
+    };
+    state.mode = 'bordereau';
+    applyData(data);
+    switchView('editor');
+    recalculate(); scheduleSave();
+    toast(`Bordereau ${data.docNumber} créé à partir du ${refLabel.toLowerCase()} ${src.docNumber}`, 'success', 4500);
+  }
+
+  // Devis ↔ Facture : le numéro automatique suit le type (F26-… pour une facture), sauf s'il a été modifié à la main
+  function switchModeKeepNumber(newMode) {
+    const dn = $('#docNumber'), old = state.mode;
+    const wasAuto = dn && (!dn.value || dn.value === peekNextNumber(old));
+    setMode(newMode);
+    if (dn && wasAuto) dn.value = peekNextNumber(newMode);
+    scheduleSave();
+  }
+
+  // Nouveau document d'un autre type (un bordereau ne se « convertit » pas en devis)
+  function startFresh(mode) {
+    const d = collectData();
+    const hasContent = (d.client?.name || '').trim() || (d.items || []).some(it => (it.designation || '').trim());
+    if (hasContent && !confirm('Créer un nouveau document ? Le brouillon actuel sera remplacé (pensez à l\'enregistrer).')) return;
+    state.mode = mode; resetToNew(false); switchView('editor');
   }
 
   /* ============================================================
@@ -830,7 +959,9 @@
 
     $$('.mode-nav-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        setMode(btn.dataset.mode);
+        const m = btn.dataset.mode;
+        if ((m === 'bordereau') !== (state.mode === 'bordereau')) { startFresh(m); return; }
+        switchModeKeepNumber(m);
         switchView('editor');
       });
     });
@@ -872,7 +1003,8 @@
     $$('.mbn-type-popup-option').forEach(btn => {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.mode;
-        setMode(mode);
+        if ((mode === 'bordereau') !== (state.mode === 'bordereau')) { closeTypePopup(); startFresh(mode); return; }
+        switchModeKeepNumber(mode);
         switchView('editor');
         closeTypePopup();
       });
@@ -1057,6 +1189,16 @@
     tdQ.appendChild(makeInput('number', 'item-input num', '0', item.qty ?? 1, 'qty'));
     tr.appendChild(tdQ);
 
+    const tdPv = makeTd('col-prev');
+    tdPv.appendChild(makeInput('number', 'item-input num', '0', item.prev ?? 0, 'prev'));
+    tr.appendChild(tdPv);
+
+    const tdDl = makeTd('col-delivered');
+    tdDl.appendChild(makeInput('number', 'item-input num', '0', item.delivered ?? item.qty ?? 1, 'delivered'));
+    tr.appendChild(tdDl);
+
+    tr.dataset.srcId = item.srcId || '';
+
     const tdP = makeTd('col-price');
     tdP.appendChild(makeInput('number', 'item-input num', '0', item.price ?? 0, 'price'));
     tr.appendChild(tdP);
@@ -1148,8 +1290,13 @@
       const q = num(tr.querySelector('[data-field="qty"]')?.value);
       const p = num(tr.querySelector('[data-field="price"]')?.value);
       const lt = q * p;
-      subtotal += lt;
       const cell = tr.querySelector('.line-total-cell');
+      if (state.mode === 'bordereau') {      // bordereau : la dernière colonne = reste à livrer
+        const pv = num(tr.querySelector('[data-field="prev"]')?.value), dl = num(tr.querySelector('[data-field="delivered"]')?.value);
+        if (cell) cell.textContent = fmt(Math.max(0, q - pv - dl));
+        continue;
+      }
+      subtotal += lt;
       if (cell) cell.textContent = fmt(lt);
     }
 
@@ -1210,7 +1357,10 @@
           id:          tr.dataset.rowId,
           designation: tr.querySelector('[data-field="designation"]')?.value || '',
           qty:         num(tr.querySelector('[data-field="qty"]')?.value),
-          price:       num(tr.querySelector('[data-field="price"]')?.value)
+          price:       num(tr.querySelector('[data-field="price"]')?.value),
+          prev:        num(tr.querySelector('[data-field="prev"]')?.value),
+          delivered:   num(tr.querySelector('[data-field="delivered"]')?.value),
+          srcId:       tr.dataset.srcId || ''
         });
       }
     }
@@ -1230,6 +1380,10 @@
       depositEnabled:  $('#depositEnabled')?.checked || false,
       depositRate:     num($('#depositRate')?.value, 0),
       notes:        $('#docNotes')?.value     || '',
+      blRef:        $('#blRef')?.value        || '',
+      refDoc:       state.refDoc || null,
+      deliveryAddress: $('#deliveryAddress')?.value || '',
+      carrier:      $('#carrier')?.value      || '',
       placeOfIssue: $('#placeOfIssue')?.value || '',
       signatoryName: $('#signatoryName')?.value || '',
       signatoryRole: $('#signatoryRole')?.value || '',
@@ -1277,6 +1431,10 @@
     set('#docNumber',    data.docNumber);
     set('#docDate',      data.docDate || todayISO());
     set('#docValidity',  data.docValidity);
+    set('#blRef',           data.blRef);
+    set('#deliveryAddress', data.deliveryAddress);
+    set('#carrier',         data.carrier);
+    state.refDoc = data.refDoc || null;
     set('#currency',     data.currency || 'CFA');
     set('#placeOfIssue', data.placeOfIssue);
     set('#docNotes',     data.notes);
@@ -1339,6 +1497,19 @@
     const tplP = s.pdfTemplate || 'classic';
     const a4 = el.parentElement;
     if (a4) { a4.className = 'a4 t-' + tplP; a4.style.setProperty('--acc', tplP === 'sobre' ? '#2d3748' : (s.accentColor || '#047857')); }
+    if (d.mode === 'bordereau') {
+      const restOf = i => Math.max(0, num(i.qty) - num(i.prev) - num(i.delivered));
+      const rowsBl = d.items.map(i => `<tr><td>${e(i.designation) || '—'}</td><td class="r">${fmt(i.qty)}</td><td class="r">${fmt(i.prev)}</td><td class="r">${fmt(i.delivered)}</td><td class="r">${fmt(restOf(i))}</td></tr>`).join('');
+      const idsBl = [s.ifu && `IFU : ${e(s.ifu)}`, s.rccm && `RCCM : ${e(s.rccm)}`].filter(Boolean).join(' · ');
+      el.innerHTML = `<div class="pv-head"><div>${d.logo ? `<img src="${d.logo}" alt="" style="height:7cqw;margin-bottom:1cqw">` : ''}<div class="pv-co">${e(d.emitter.name) || 'Votre entreprise'}</div><div class="pv-sub">${e([d.emitter.address, d.emitter.tel, d.emitter.email].filter(Boolean).join(' · '))}</div></div><div><div class="pv-title" style="font-size:1.7em">BORDEREAU DE LIVRAISON</div><div class="pv-sub" style="text-align:right">N° ${e(d.docNumber) || '—'}<br>${localDate(d.docDate)}${d.blRef ? '<br>Réf. ' + e(d.blRef) : ''}</div></div></div>
+<div class="pv-bar"></div>
+<div class="pv-two"><div class="pv-cli"><small>CLIENT</small><b>${e(d.client.name) || 'Client non renseigné'}</b><div class="pv-sub">${e([d.client.address, d.client.tel].filter(Boolean).join(' · '))}</div></div><div class="pv-cli"><small>LIVRAISON</small><b>${e(d.deliveryAddress || d.client.address) || '—'}</b><div class="pv-sub">${d.carrier ? 'Livreur : ' + e(d.carrier) : ''}</div></div></div>
+<table><tr><th>Désignation</th><th class="r">Cmd</th><th class="r">Déjà</th><th class="r">Livré</th><th class="r">Reste</th></tr>${rowsBl}</table>
+${d.notes ? `<div style="margin-top:3cqw;white-space:pre-line"><b>Observations</b><br>${e(d.notes)}</div>` : ''}
+<div class="pv-sigs"><div><b>LE LIVREUR</b><span>Signature</span></div><div><b>LE CLIENT — REÇU PAR</b><span>Nom, date, signature</span></div></div>
+<div class="pv-foot"><span></span><span>${idsBl}</span></div>`;
+      return;
+    }
     const wordsHtml = (s.amountWords !== false && sub - disc + tax > 0) ? `<div class="pv-words">${e(montantPhrase(sub - disc + tax, curr, d.mode))}</div>` : '';
     const payHtml = (s.paymentDetails || '').trim() ? `<div class="pv-pay"><b>MODES DE PAIEMENT</b><br>${e(s.paymentDetails.trim()).replace(/\n/g, '<br>')}</div>` : '';
     el.innerHTML = `<div class="pv-head"><div>${d.logo ? `<img src="${d.logo}" alt="" style="height:7cqw;margin-bottom:1cqw">` : ''}<div class="pv-co">${e(d.emitter.name) || 'Votre entreprise'}</div><div class="pv-sub">${e([d.emitter.address, d.emitter.tel, d.emitter.email].filter(Boolean).join(' · '))}</div></div><div><div class="pv-title">${label}</div><div class="pv-sub" style="text-align:right">N° ${e(d.docNumber) || '—'}<br>${localDate(d.docDate)}</div></div></div>
@@ -1390,6 +1561,8 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
 
     const d = $('#docDate');     if (d) d.value = todayISO();
     const v = $('#docValidity'); if (v) v.value = '';
+    ['#blRef', '#deliveryAddress', '#carrier'].forEach(i => { const el = $(i); if (el) el.value = ''; });
+    state.refDoc = null;
     const n = $('#docNotes');    if (n) n.value = '';
     const p = $('#placeOfIssue'); if (p) p.value = '';
     const sn = $('#signatoryName'); if (sn) sn.value = '';
@@ -1459,11 +1632,12 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
 
   async function archiveDocument() {
     const data  = slimImages(collectData());
+    if (data.mode === 'bordereau') { data.docStatus = blAutoStatus(data); setStatus(data.docStatus); }
     data.savedAt = new Date().toISOString();
     const hist   = getHistory();
     const dupIdx = hist.findIndex(it => it.docNumber === data.docNumber && it.mode === data.mode);
     const isNew  = dupIdx < 0;
-    if (isNew && state.currentUser && state.docCount >= state.docLimit) {
+    if (isNew && state.currentUser && state.docCount + pendingNew() >= state.docLimit) {
       showLimitModal();
       return;
     }
@@ -1487,6 +1661,12 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
         showLimitModal();
         return;
       }
+      if (res === 'error') {            // hors ligne ou réseau instable : enregistré ici, envoyé plus tard
+        queueDoc(data, isNew);
+        toast(navigator.onLine ? 'Enregistré sur cet appareil — nouvel essai de synchronisation bientôt' : 'Enregistré hors ligne ✓ — synchronisation dès le retour du réseau', 'info', 4500);
+        return;
+      }
+      const q = getQueue(); if (q[docKey(data)]) { delete q[docKey(data)]; setQueue(q); updateNetBadge(); }
     }
 
     toast('Document sauvegardé ✓', 'success');
@@ -1553,11 +1733,15 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
           <div class="hc-meta-item"><i class="fas fa-clock"></i> ${savedDate}</div>
           ${expiryWarning}
         </div>
-        <div class="hc-amount">${fmt(ttc)} ${item.currency || 'CFA'} TTC</div>
+        ${item.mode === 'bordereau'
+          ? `<div class="hc-meta-item" style="margin:.2rem 0">${item.blRef ? '🔗 Réf. ' + escHtml(item.blRef) : ''}</div><div class="hc-amount">${fmt((item.items || []).reduce((t, it) => t + num(it.prev) + num(it.delivered), 0))} / ${fmt((item.items || []).reduce((t, it) => t + num(it.qty), 0))} articles livrés</div>`
+          : `${(() => { const p = deliveryProgress(item); return p ? `<div class="hc-meta-item" style="margin:.2rem 0">📦 Livré ${fmt(p.delivered)} / ${fmt(p.ordered)} · ${p.count} bordereau${p.count > 1 ? 'x' : ''}</div>` : ''; })()}<div class="hc-amount">${fmt(ttc)} ${item.currency || 'CFA'} TTC</div>`}
         <div class="hc-actions">
           <button class="hc-btn hc-btn-load" data-id="${item.id}"><i class="fas fa-folder-open"></i> Charger</button>
           <button class="hc-btn hc-btn-dup"  data-id="${item.id}"><i class="fas fa-copy"></i> Dupliquer</button>
           <button class="hc-btn hc-btn-pdf"  data-id="${item.id}"><i class="fas fa-file-pdf"></i></button>
+          ${item.mode !== 'bordereau' ? `<button class="hc-btn hc-btn-bl" data-id="${item.id}" title="Créer un bordereau de livraison"><i class="fas fa-truck"></i></button>` : ''}
+          <button class="hc-btn hc-btn-wa"   data-id="${item.id}" title="Envoyer par WhatsApp"><i class="fab fa-whatsapp"></i></button>
           <button class="hc-btn hc-btn-del"  data-id="${item.id}"><i class="fas fa-trash"></i></button>
         </div>`;
       grid.appendChild(card);
@@ -1567,6 +1751,8 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       const loadBtn = e.target.closest('.hc-btn-load');
       const dupBtn  = e.target.closest('.hc-btn-dup');
       const pdfBtn  = e.target.closest('.hc-btn-pdf');
+      const waBtn   = e.target.closest('.hc-btn-wa');
+      const blBtn   = e.target.closest('.hc-btn-bl');
       const delBtn  = e.target.closest('.hc-btn-del');
 
       if (loadBtn) {
@@ -1585,6 +1771,14 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
         const h = getHistory().find(d => d.id === pdfBtn.dataset.id);
         if (h) { applyData(h); switchView('editor'); setTimeout(exportPDF, 200); }
       }
+      if (blBtn) {
+        const src = getHistory().find(d => d.id === blBtn.dataset.id);
+        if (src) createDeliveryFrom(src);
+      }
+      if (waBtn) {
+        const h = getHistory().find(d => d.id === waBtn.dataset.id);
+        if (h) { applyData(h); switchView('editor'); setTimeout(sendWhatsApp, 200); }
+      }
       if (delBtn) {
         const h = getHistory();
         const idx = h.findIndex(d => d.id === delBtn.dataset.id);
@@ -1602,7 +1796,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
   }
 
   function computeTTC(data) {
-    if (!data?.items) return 0;
+    if (!data?.items || data.mode === 'bordereau') return 0;   // un bordereau n'a pas de montant
     const sub  = data.items.reduce((s, it) => s + num(it.qty) * num(it.price), 0);
     const disc = data.discountEnabled ? sub * num(data.discountRate) / 100 : 0;
     const after = sub - disc;
@@ -1635,6 +1829,181 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
   /* ============================================================
      EXPORT PDF — PREMIUM
      ============================================================ */
+  // Numéro de téléphone → format WhatsApp (indicatif sans « + »), Bénin par défaut
+  function waPhone(raw) {
+    const t = String(raw || '').trim(); if (!t) return '';
+    const digits = t.replace(/\D/g, '');
+    if (t.startsWith('+')) return digits;
+    if (digits.startsWith('00')) return digits.slice(2);
+    if (digits.startsWith('229')) return digits;
+    if (digits.length === 10 && digits.startsWith('01')) return '229' + digits;   // format béninois à 10 chiffres
+    if (digits.length === 8) return '22901' + digits;                             // ancien format à 8 chiffres
+    return digits;
+  }
+
+  async function sendWhatsApp() {
+    const res = await exportPDF({ returnBlob: true });
+    if (!res) return;
+    const d = collectData();
+    const label = state.mode === 'facture' ? 'facture' : (state.mode === 'bordereau' ? 'bordereau de livraison' : 'devis');
+    const company = d.emitter?.name || state.settings?.companyName || '';
+    const text = `Bonjour${d.client?.name ? ' ' + d.client.name : ''},\n\nVeuillez trouver ci-joint votre ${label} n° ${d.docNumber}${state.mode === 'bordereau' ? (d.blRef ? ' (' + d.blRef + ')' : '') : ' d\'un montant de ' + fmt(computeTTC(d)) + ' ' + (d.currency || 'CFA')}.\n\nCordialement,${company ? '\n' + company : ''}`;
+    const markSent = () => {
+      const st = $('#docStatus');
+      if (state.mode !== 'bordereau' && st && st.value === 'draft') { st.value = 'sent'; st.dispatchEvent(new Event('change', { bubbles: true })); }
+      scheduleSave();
+    };
+    // 0) Application Android : feuille de partage du téléphone (WhatsApp, Drive, e-mail…)
+    if (isNative()) {
+      try { await nativeShareFile(res.blob, res.filename, text); markSent(); toast('Document partagé ✓', 'success'); }
+      catch (e) { if (!/cancel/i.test(String((e && e.message) || e))) toast('Partage impossible : ' + ((e && e.message) || e), 'error', 6000); }
+      return;
+    }
+    // 1) Mobile : la feuille de partage native envoie le PDF directement dans WhatsApp
+    try {
+      const file = new File([res.blob], res.filename, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], text, title: res.filename });
+        markSent(); toast('Document partagé ✓', 'success'); return;
+      }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    // 2) Ordinateur : on télécharge le PDF et on ouvre WhatsApp avec le message prêt
+    const url = URL.createObjectURL(res.blob);
+    const a = document.createElement('a'); a.href = url; a.download = res.filename; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    window.open(`https://wa.me/${waPhone($('#clientTel')?.value)}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    markSent(); toast('PDF téléchargé : joignez-le dans la conversation WhatsApp', 'info', 6000);
+  }
+
+  // Livraison du PDF : retour du fichier, partage natif (Android) ou téléchargement
+  async function deliverPdf(doc, filename, returnBlob) {
+    if (returnBlob) return { blob: doc.output('blob'), filename };
+    if (isNative()) {
+      try { await nativeShareFile(doc.output('blob'), filename); toast('PDF prêt ✓', 'success'); }
+      catch (e) { if (!/cancel/i.test(String((e && e.message) || e))) toast('Impossible d\'ouvrir le PDF : ' + ((e && e.message) || e), 'error', 6000); }
+      return null;
+    }
+    doc.save(filename); toast('PDF généré ✓', 'success'); return null;
+  }
+
+  async function exportBordereauPDF(returnBlob) {
+    try {
+      const d = collectData(), s = state.settings || {};
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+      const pw = 210, ml = 15, mr = 15, cw = pw - ml - mr;
+      const tpl = s.pdfTemplate || 'classic';
+      const ACC = tpl === 'sobre' ? [45, 55, 72] : hexToRgb(s.accentColor);
+      const tint = k => ACC.map(v => Math.round(v + (255 - v) * k));
+      const GRAY = [100, 116, 139], DARK = [15, 23, 42], LINE = [203, 213, 225], WHITE = [255, 255, 255];
+      const sf = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+      const sc = c => doc.setTextColor(c[0], c[1], c[2]);
+      const fc = c => doc.setFillColor(c[0], c[1], c[2]);
+      const dc = (c, w) => { doc.setDrawColor(c[0], c[1], c[2]); doc.setLineWidth(w); };
+      const modern = tpl === 'modern';
+      const items = d.items || [];
+      const rest = it => Math.max(0, num(it.qty) - num(it.prev) - num(it.delivered));
+
+      // --- En-tête : logo + coordonnées ---
+      let y = 12;
+      if (modern) { fc(ACC); doc.rect(0, 0, pw, 33, 'F'); }
+      let logoW = 0;
+      if (state.logoDataURL) {
+        try {
+          const ip = doc.getImageProperties(state.logoDataURL), k = Math.min(32 / ip.width, 20 / ip.height);
+          doc.addImage(state.logoDataURL, state.logoDataURL.startsWith('data:image/png') ? 'PNG' : 'JPEG', ml, y, ip.width * k, ip.height * k, undefined, 'FAST');
+          logoW = ip.width * k + 6;
+        } catch (_) {}
+      }
+      const tx = ml + logoW;
+      sf('bold', 13); sc(modern ? WHITE : ACC);
+      doc.text(d.emitter?.name || s.companyName || 'Votre entreprise', tx, y + 5);
+      sf('normal', 8); sc(modern ? [225, 242, 236] : GRAY);
+      const coords = [d.emitter?.tel ? 'Tél. ' + d.emitter.tel : '', d.emitter?.email, [d.emitter?.address, d.emitter?.extra].filter(Boolean).join(', ')].filter(Boolean);
+      let cy = y + 10; coords.forEach(l => { doc.text(l, tx, cy); cy += 4; });
+      y = Math.max(y + 22, cy + 2) + (modern ? 14 : 8);
+
+      // --- Titre + numéro ---
+      sf('bold', 19); sc(DARK); doc.text('BORDEREAU DE LIVRAISON', ml, y);
+      dc(ACC, 1.2); doc.line(ml, y + 2.5, ml + 34, y + 2.5);
+      const bx = pw - mr - 66;
+      dc(LINE, 0.3); doc.roundedRect(bx, y - 9, 66, d.blRef ? 24 : 18, 3, 3, 'S');
+      sf('bold', 7); sc(GRAY); doc.text('N° DU BORDEREAU', bx + 4, y - 4);
+      sf('bold', 10); sc(DARK); doc.text(d.docNumber || '—', bx + 4, y + 1);
+      sf('normal', 8); sc(GRAY); doc.text('Date : ' + localDate(d.docDate), bx + 4, y + 6);
+      if (d.blRef) { sf('normal', 8); sc(ACC); doc.text('Réf. : ' + d.blRef, bx + 4, y + 11); }
+      y += 15;
+
+      // --- Client / Livraison ---
+      const bw = (cw - 6) / 2, bh = 30;
+      const box = (x, label, lines) => {
+        dc(LINE, 0.3); fc([248, 250, 252]); doc.roundedRect(x, y, bw, bh, 3, 3, 'FD');
+        sf('bold', 7); sc(ACC); doc.text(label, x + 4, y + 6);
+        sf('bold', 9.5); sc(DARK); doc.text(doc.splitTextToSize(lines[0] || '—', bw - 8)[0], x + 4, y + 12);
+        sf('normal', 8.5); sc(GRAY);
+        lines.slice(1).filter(Boolean).slice(0, 3).forEach((l, i) => doc.text(doc.splitTextToSize(l, bw - 8)[0], x + 4, y + 17.5 + i * 4.5));
+      };
+      box(ml, 'CLIENT', [d.client?.name, [d.client?.address, d.client?.extra].filter(Boolean).join(', '), d.client?.tel ? 'Tél. ' + d.client.tel : '', d.client?.email]);
+      box(ml + bw + 6, 'LIVRAISON', [d.deliveryAddress || d.client?.address, d.carrier ? 'Livreur / transporteur : ' + d.carrier : '']);
+      y += bh + 8;
+
+      // --- Tableau des articles ---
+      const sum = f => items.reduce((t, it) => t + f(it), 0);
+      doc.autoTable({
+        startY: y, margin: { left: ml, right: mr }, theme: 'grid',
+        head: [['Désignation', 'Commandé', 'Déjà livré', 'Livré ce jour', 'Reste']],
+        body: items.map(it => [it.designation || '—', fmt(it.qty), fmt(it.prev), fmt(it.delivered), fmt(rest(it))]),
+        foot: items.length > 1 ? [['TOTAL', fmt(sum(it => num(it.qty))), fmt(sum(it => num(it.prev))), fmt(sum(it => num(it.delivered))), fmt(sum(rest))]] : undefined,
+        styles: { font: 'helvetica', fontSize: 9, cellPadding: 2.6, lineColor: LINE, lineWidth: 0.2, textColor: DARK },
+        headStyles: { fillColor: modern ? ACC : (tpl === 'sobre' ? [235, 235, 235] : tint(0.9)), textColor: modern ? WHITE : (tpl === 'sobre' ? DARK : ACC), fontStyle: 'bold', halign: 'center' },
+        footStyles: { fillColor: [241, 245, 249], textColor: DARK, fontStyle: 'bold', halign: 'center' },
+        alternateRowStyles: { fillColor: tpl === 'sobre' ? [248, 248, 248] : tint(0.95) },
+        columnStyles: { 0: { halign: 'left' }, 1: { halign: 'center', cellWidth: 24 }, 2: { halign: 'center', cellWidth: 24 }, 3: { halign: 'center', cellWidth: 28 }, 4: { halign: 'center', cellWidth: 22, fontStyle: 'bold' } },
+        didParseCell: (hk) => { if (hk.section === 'foot' && hk.column.index === 0) hk.cell.styles.halign = 'left'; }
+      });
+      y = doc.lastAutoTable.finalY + 8;
+
+      // --- Observations ---
+      if ((d.notes || '').trim()) {
+        if (y > 225) { doc.addPage(); y = 20; }
+        sf('bold', 7); sc(ACC); doc.text('OBSERVATIONS', ml, y);
+        sf('normal', 8.5); sc(DARK);
+        const nl = doc.splitTextToSize(d.notes.trim(), cw); doc.text(nl, ml, y + 5);
+        y += nl.length * 4.2 + 10;
+      }
+
+      // --- Mention + signatures ---
+      if (y > 232) { doc.addPage(); y = 20; }
+      sf('italic', 8); sc(GRAY);
+      const mention = doc.splitTextToSize('Marchandises reçues en bon état et en quantités conformes, sauf réserves mentionnées ci-dessus.', cw);
+      doc.text(mention, ml, y); y += mention.length * 4 + 4;
+      const sw = (cw - 8) / 2, sh = 38;
+      const sigBox = (x, title, lines, img) => {
+        dc(LINE, 0.3); fc(WHITE); doc.roundedRect(x, y, sw, sh, 3, 3, 'FD');
+        sf('bold', 7.5); sc(ACC); doc.text(title, x + 4, y + 6);
+        sf('normal', 8.5); sc(GRAY); lines.forEach((l, i) => doc.text(l, x + 4, y + 12 + i * 5));
+        if (img) { try { const ip = doc.getImageProperties(img), k = Math.min(34 / ip.width, 14 / ip.height); doc.addImage(img, img.startsWith('data:image/png') ? 'PNG' : 'JPEG', x + 4, y + 22, ip.width * k, ip.height * k, undefined, 'FAST'); } catch (_) {} }
+        sf('normal', 7.5); sc(GRAY); doc.text('Signature', x + 4, y + sh - 3);
+      };
+      sigBox(ml, 'LE LIVREUR', ['Nom : ' + (d.carrier || d.signatoryName || ''), 'Date : ' + localDate(d.docDate)], state.sigImgDataURL);
+      sigBox(ml + sw + 8, 'LE CLIENT — REÇU PAR', ['Nom : ', 'Date : '], null);
+
+      // --- Pied de page + numéros de page ---
+      const pages = doc.getNumberOfPages();
+      const ids = [s.ifu ? 'IFU : ' + s.ifu : '', s.rccm ? 'RCCM : ' + s.rccm : ''].filter(Boolean).join('  ·  ');
+      for (let i = 1; i <= pages; i++) {
+        doc.setPage(i); sf('normal', 7.5); sc(GRAY);
+        if (ids) doc.text(ids, ml, 288);
+        doc.text(`Page ${i}/${pages}`, pw - mr, 288, { align: 'right' });
+      }
+      return await deliverPdf(doc, `BORDEREAU_${d.docNumber || 'sans-numero'}.pdf`, returnBlob);
+    } catch (err) {
+      console.error('Erreur PDF bordereau :', err);
+      toast('Erreur lors de la génération du PDF', 'error');
+      return null;
+    }
+  }
+
   async function isOverLimit() {
     if (!state.currentUser || state.isAdmin) return false;
     await loadDocCountFromSupabase();            // chiffres frais du serveur (et non ceux du cache du téléphone)
@@ -1643,8 +2012,10 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     return !getHistory().some(it => it.docNumber === d.docNumber && it.mode === d.mode);
   }
 
-  async function exportPDF() {
-    if (await isOverLimit()) { showLimitModal(); return; }
+  async function exportPDF(opts) {
+    const returnBlob = !!(opts && opts.returnBlob === true);   // true = pour l'envoi WhatsApp (pas de téléchargement)
+    if (await isOverLimit()) { showLimitModal(); return null; }
+    if (state.mode === 'bordereau') return exportBordereauPDF(returnBlob);
     const body = $('#itemsBody');
     if (!body || body.rows.length === 0) { toast('Ajoutez au moins une ligne', 'error'); return; }
 
@@ -2027,12 +2398,19 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       });
 
       const filename = `${mode.label}_${$('#docNumber')?.value || 'sans-numero'}.pdf`;
+      if (returnBlob) return { blob: doc.output('blob'), filename };
+      if (isNative()) {
+        try { await nativeShareFile(doc.output('blob'), filename); toast('PDF prêt ✓', 'success'); }
+        catch (e) { if (!/cancel/i.test(String((e && e.message) || e))) toast('Impossible d\'ouvrir le PDF : ' + ((e && e.message) || e), 'error', 6000); }
+        return;
+      }
       doc.save(filename);
       toast('PDF généré ✓', 'success');
 
     } catch (err) {
       console.error('Erreur PDF :', err);
       toast('Erreur lors de la génération du PDF', 'error');
+      return null;
     }
   }
 
@@ -2070,6 +2448,9 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     setTxt('kpiQuotes', String(devis));
     setTxt('kpiQuotesSub', `${won} accepté${won > 1 ? 's' : ''} ou facturé${won > 1 ? 's' : ''}`);
     setTxt('kpiConversion', `${devis ? Math.round(won / devis * 100) : 0}%`);
+    const blAll = hist.filter(d => d.mode === 'bordereau'), blPartial = blAll.filter(d => d.docStatus === 'partial').length;
+    setTxt('kpiDeliveries', String(blAll.length));
+    setTxt('kpiDeliveriesSub', `${blPartial} partielle${blPartial > 1 ? 's' : ''} · ${blAll.length - blPartial} complète${blAll.length - blPartial > 1 ? 's' : ''}`);
     const wel = $('#dashboardWelcome'); if (wel) wel.style.display = hist.length ? 'none' : '';
 
     // Graphique CA
@@ -2088,13 +2469,15 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     }
 
     // Donut
-    const totalDocs = Math.max(1, devis + factures);
+    const bordereaux = hist.filter(d => d.mode === 'bordereau').length;
+    const totalDocs = Math.max(1, devis + factures + bordereaux);
     const donut = $('#docsDonut');
     const legend = $('#docsLegend');
-    if (donut) donut.style.background = `conic-gradient(var(--primary) 0 ${(devis / totalDocs) * 360}deg, var(--secondary) ${(devis / totalDocs) * 360}deg ${((devis + factures) / totalDocs) * 360}deg, rgba(15,23,42,.15) ${((devis + factures) / totalDocs) * 360}deg 360deg)`;
+    if (donut) donut.style.background = `conic-gradient(var(--primary) 0 ${(devis / totalDocs) * 360}deg, var(--secondary) ${(devis / totalDocs) * 360}deg ${((devis + factures) / totalDocs) * 360}deg, #f59e0b ${((devis + factures) / totalDocs) * 360}deg ${((devis + factures + bordereaux) / totalDocs) * 360}deg, rgba(15,23,42,.15) ${((devis + factures + bordereaux) / totalDocs) * 360}deg 360deg)`;
     if (legend) legend.innerHTML = [
       ['Devis', devis],
-      ['Factures', factures]
+      ['Factures', factures],
+      ['Bordereaux', bordereaux]
     ].map(([label, value]) => `<div class="legend-item"><span>${label}</span><strong>${value}</strong></div>`).join('');
 
     // Documents récents
@@ -2375,6 +2758,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
      SUPABASE — SYNC
      ============================================================ */
   async function syncDocumentToSupabase(data, isNew) {
+    if (!navigator.onLine) return 'error';
     try {
       const payload = { 
         user_id: state.currentUser.id, 
@@ -2388,19 +2772,22 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       };
       if (isNew) {
         const { error } = await supabase.from('documents').insert(payload);
-        if (!error) { state.docCount++; updateCounterBadge(); }
-        else if (/doc_limit_reached/.test(error.message || '')) return 'limit';
-        else if (/account_not_active/.test(error.message || '')) return 'inactive';
+        if (!error) { state.docCount++; updateCounterBadge(); return 'ok'; }
+        if (/doc_limit_reached/.test(error.message || '')) return 'limit';
+        if (/account_not_active/.test(error.message || '')) return 'inactive';
+        return 'error';
       } else {
-        await supabase.from('documents').update({ ...payload, updated_at: new Date().toISOString() })
+        const { error } = await supabase.from('documents').update({ ...payload, updated_at: new Date().toISOString() })
           .eq('user_id', state.currentUser.id)
           .eq('doc_number', data.docNumber)
           .eq('mode', data.mode);
+        return error ? 'error' : 'ok';
       }
-    } catch (e) { console.error('Sync Supabase:', e); }
+    } catch (e) { console.error('Sync Supabase:', e); return 'error'; }
   }
 
   async function loadDocCountFromSupabase() {
+    if (!navigator.onLine) return;
     if (!state.currentUser) return;
     try {
       const { count } = await supabase.from('documents')
@@ -2425,7 +2812,11 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
         .limit(100);
       if (error || !rows?.length) return;
       const remoteHist = rows.map(r => ({ ...r.data, savedAt: r.updated_at || r.created_at }));
-      saveHistory(remoteHist);
+      // Les documents créés hors ligne (pas encore envoyés) ne doivent jamais être écrasés
+      const pend = getQueue();
+      const keep = getHistory().filter(d => pend[docKey(d)] || d.localOnly);
+      const keepKeys = new Set(keep.map(docKey));
+      saveHistory([...keep, ...remoteHist.filter(d => !keepKeys.has(docKey(d)))].slice(0, 100));
       updateHistoryBadge();
     } catch (e) { console.error('History load:', e); }
   }
@@ -2556,13 +2947,24 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
 
     ['#btnLogout', '#btnLogoutTop'].forEach(sel => $(sel)?.addEventListener('click', async () => {
       if (!confirm('Se déconnecter ?')) return;
-      await supabase.auth.signOut();
+      await doLogout();
     }));
 
     $('#btnLimitClose')?.addEventListener('click', () => { $('#limitOverlay').style.display = 'none'; });
     $('#btnRedeem')?.addEventListener('click', () => redeemCode('#redeemInput'));
     $('#btnRedeemSettings')?.addEventListener('click', () => redeemCode('#redeemInputSettings'));
     $('#btnGenCode')?.addEventListener('click', generateCode);
+    // Réseau : indicateur + synchronisation au retour de la connexion
+    window.addEventListener('offline', () => { updateNetBadge(); toast('Hors ligne — vous pouvez continuer à travailler, tout sera synchronisé ensuite.', 'info', 5000); });
+    window.addEventListener('online', async () => {
+      updateNetBadge();
+      if (!state.currentUser) return;
+      toast('Connexion rétablie — synchronisation…', 'info', 3000);
+      const a = await fetchAccess(); if (a && isBlocked(a)) { showGate(a); return; }
+      await flushSyncQueue(); await loadDocCountFromSupabase(); await loadHistoryFromSupabase();
+      renderDashboard(); updateNetBadge();
+    });
+    updateNetBadge();
     // Thème clair / sombre
     let theme = 'light'; try { theme = window.localStorage.getItem('pg_theme') || 'light'; } catch (_) {}
     applyTheme(theme);
@@ -2579,6 +2981,16 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     });
     $('#mabSave')?.addEventListener('click', () => $('#btnArchive')?.click());
     $('#mabPdf')?.addEventListener('click', () => $('#btnPdf')?.click());
+    $('#btnWhatsApp')?.addEventListener('click', sendWhatsApp);
+    $('#btnMakeBL')?.addEventListener('click', () => createDeliveryFrom(collectData()));
+    $('#btnInstall')?.addEventListener('click', async () => {
+      if (!_deferredInstall) return;
+      _deferredInstall.prompt();
+      try { await _deferredInstall.userChoice; } catch (_) {}
+      _deferredInstall = null; const b = $('#installBanner'); if (b) b.style.display = 'none';
+    });
+    $('#btnInstallLater')?.addEventListener('click', () => { try { window.localStorage.setItem('pg_install_dismissed', '1'); } catch (_) {} const b = $('#installBanner'); if (b) b.style.display = 'none'; });
+    $('#mabWa')?.addEventListener('click', sendWhatsApp);
     // Accueil du tableau de bord (aucun document)
     $('#dashboardWelcome')?.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
@@ -2589,7 +3001,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     $('#btnTestMail')?.addEventListener('click', sendTestMail);
     $('#usersList')?.addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b) userAction(b); });
     $('#btnGateRefresh')?.addEventListener('click', () => refreshAccess(false));
-    $('#btnGateLogout')?.addEventListener('click', async () => { await supabase.auth.signOut(); });
+    $('#btnGateLogout')?.addEventListener('click', async () => { await doLogout(); });
     $('#btnGateRedeem')?.addEventListener('click', () => redeemCode('#gateCode'));
     $('#gateCode')?.addEventListener('keydown', e => { if (e.key === 'Enter') redeemCode('#gateCode'); });
     ['#redeemInput', '#redeemInputSettings'].forEach(id => $(id)?.addEventListener('keydown', e => { if (e.key === 'Enter') redeemCode(id); }));
@@ -2678,12 +3090,104 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
      ============================================================ */
   let _gatePoll = null, _appPoll = null;
 
+  // ----- Mode hors ligne : dernier accès vérifié mémorisé 14 jours, file de synchronisation des documents -----
+  const ACCESS_CACHE_KEY = 'pg_access_cache', QUEUE_KEY = 'pg_sync_queue.v1', OFFLINE_MAX_DAYS = 14;
+  const readAccessCache = () => {
+    try {
+      const c = JSON.parse(window.localStorage.getItem(ACCESS_CACHE_KEY) || 'null');
+      return c && c.user && c.access && (Date.now() - c.at) < OFFLINE_MAX_DAYS * 864e5 ? c : null;
+    } catch (_) { return null; }
+  };
+  const docKey = d => `${d.mode}|${d.docNumber}`;
+  const getQueue = () => { try { return JSON.parse(window.localStorage.getItem(QUEUE_KEY)) || {}; } catch (_) { return {}; } };
+  const setQueue = q => safeSet(QUEUE_KEY, JSON.stringify(q));
+  const pendingNew = () => Object.values(getQueue()).filter(x => x && x.isNew).length;
+
+  function updateNetBadge() {
+    const b = $('#netBadge'); if (!b) return;
+    const n = Object.keys(getQueue()).length;
+    if (!navigator.onLine) { b.textContent = n ? `Hors ligne · ${n} à synchroniser` : 'Hors ligne'; b.className = 'net-badge off'; b.style.display = ''; }
+    else if (n) { b.textContent = `${n} à synchroniser`; b.className = 'net-badge sync'; b.style.display = ''; }
+    else b.style.display = 'none';
+  }
+
+  function queueDoc(data, isNew) {
+    const q = getQueue(), k = docKey(data);
+    q[k] = { isNew: !!(isNew || (q[k] && q[k].isNew)), at: Date.now() };
+    setQueue(q); updateNetBadge();
+  }
+
+  async function upsertDocument(data) {
+    try {
+      const uid = state.currentUser.id;
+      const payload = { user_id: uid, mode: data.mode, doc_number: data.docNumber, doc_date: data.docDate || null, status: data.docStatus || 'draft', client_name: data.client?.name || '', total_ttc: computeTTC(data), data };
+      const { data: rows, error: e1 } = await supabase.from('documents').select('id').eq('user_id', uid).eq('doc_number', data.docNumber).eq('mode', data.mode).limit(1);
+      if (e1) return 'error';
+      if (rows && rows[0]) {
+        const { error } = await supabase.from('documents').update({ ...payload, updated_at: new Date().toISOString() }).eq('id', rows[0].id);
+        return error ? 'error' : 'ok';
+      }
+      const { error } = await supabase.from('documents').insert(payload);
+      if (!error) { state.docCount++; updateCounterBadge(); return 'ok'; }
+      if (/doc_limit_reached/.test(error.message || '')) return 'limit';
+      if (/account_not_active/.test(error.message || '')) return 'inactive';
+      return 'error';
+    } catch (_) { return 'error'; }
+  }
+
+  let _flushing = false;
+  async function flushSyncQueue() {
+    if (_flushing || !state.currentUser || !navigator.onLine) return;
+    const q = getQueue(), keys = Object.keys(q);
+    if (!keys.length) return;
+    _flushing = true; let done = 0, limited = false;
+    try {
+      for (const k of keys) {
+        const doc = getHistory().find(d => docKey(d) === k);
+        if (!doc) { delete q[k]; continue; }
+        const res = await upsertDocument(doc);
+        if (res === 'error') break;                       // réseau instable : on réessaiera plus tard
+        delete q[k];
+        if (res === 'limit') { limited = true; const hist = getHistory(); hist.forEach(d => { if (docKey(d) === k) d.localOnly = true; }); saveHistory(hist); }
+        else if (res === 'inactive') { refreshAccess(); }
+        else done++;
+      }
+    } finally { setQueue(q); _flushing = false; updateNetBadge(); }
+    if (done) toast(`${done} document${done > 1 ? 's' : ''} synchronisé${done > 1 ? 's' : ''} ✓`, 'success', 4000);
+    if (limited) showLimitModal();
+  }
+
+  async function doLogout() {
+    state.loggedOutOnPurpose = true;
+    try { window.localStorage.removeItem(ACCESS_CACHE_KEY); } catch (_) {}
+    await supabase.auth.signOut();
+  }
+
+  function offlineStart() {
+    const c = readAccessCache();
+    if (!c || state.loggedOutOnPurpose) {
+      showAuthModal();
+      showAuthError('loginError', 'Connexion requise : connectez-vous une première fois avec du réseau.');
+      return;
+    }
+    state.currentUser = c.user;
+    const a = $('#authOverlay'); if (a) a.style.display = 'none';
+    showApp();
+    toast('Mode hors ligne — vos documents sont enregistrés sur cet appareil.', 'info', 5000);
+  }
+
   async function fetchAccess() {
     try {
       const { data, error } = await supabase.rpc('my_access');
-      if (error || !data) return null;
-      state.access = data; return data;
-    } catch (_) { return null; }
+      if (error || !data) throw error || new Error('no data');
+      state.access = data;
+      if (state.currentUser) safeSet(ACCESS_CACHE_KEY, JSON.stringify({ user: { id: state.currentUser.id, email: state.currentUser.email }, access: data, at: Date.now() }));
+      return data;
+    } catch (_) {
+      const c = readAccessCache();      // réseau absent : dernier accès vérifié (14 jours maximum)
+      if (c && state.currentUser && c.user.id === state.currentUser.id) { state.access = { ...c.access, offline: true }; return state.access; }
+      return null;
+    }
   }
   const isBlocked = a => !a || a.banned || (a.status !== 'active' && !a.admin);
 
@@ -2927,12 +3431,14 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
   }
 
   function onAuthStateChange(session) {
+    if (session?.user) state.loggedOutOnPurpose = false;
     if (state.pwCheck) return;                                   // vérification du mot de passe actuel en cours
     if (state.recovering && session?.user) { state.currentUser = session.user; showRecovery(); return; }
     if (session?.user) {
       state.currentUser = session.user;
       showApp();
     } else {
+      if (!navigator.onLine && !state.loggedOutOnPurpose && readAccessCache()) return;   // pas de déconnexion forcée hors ligne
       state.currentUser = null;
       state.docCount = 0;
       hideGate(); clearInterval(_appPoll);
@@ -2970,7 +3476,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
 
     loadDocCountFromSupabase();
     checkAdmin();
-    loadHistoryFromSupabase().then(() => { renderDashboard(); populateClientDatalist(); });
+    flushSyncQueue().then(() => loadHistoryFromSupabase()).then(() => { renderDashboard(); populateClientDatalist(); updateNetBadge(); });
 
     await pullUserData();
     state.settings = loadSettings();
@@ -3020,16 +3526,14 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       const { data, error } = await supabase.auth.getSession();
       if (error) throw error;
       onAuthStateChange(data?.session ?? null);
+      if (!data?.session && !navigator.onLine) offlineStart();
       if (/error_code=otp_expired|error=access_denied/.test(location.hash)) {
         history.replaceState(null, '', location.pathname);
         showAuthError('loginError', 'Ce lien a expiré ou a déjà été utilisé. Cliquez sur « Mot de passe oublié ? » pour en recevoir un nouveau.');
       }
     } catch (err) {
       console.error('Auth init:', err);
-      // Mode offline — initialiser l'app quand même
-      if (authOverlay) authOverlay.style.display = 'none';
-      showApp();
-      toast('Mode hors-ligne — vos données restent sur cet appareil.', 'info', 4000);
+      offlineStart();
     }
   }
 
