@@ -1,6 +1,6 @@
 // ProGestion — service worker : l'application et ses bibliothèques restent disponibles hors ligne.
 // Réseau d'abord (toujours la dernière version, 5 s maximum), copie en cache en secours.
-const CACHE = 'pg-v11';
+const CACHE = 'pg-v12';
 const CDN_HOSTS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', e => {
