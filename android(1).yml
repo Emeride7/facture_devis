@@ -1,0 +1,154 @@
+# Construit l'application Android (APK) de ProGestion à partir du site, automatiquement.
+# Lancement : onglet « Actions » du dépôt → « Application Android (APK) » → « Run workflow ».
+# Résultat : https://github.com/emeride7/facture_devis/releases/tag/apk-latest  (fichier ProGestion.apk)
+name: Application Android (APK)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Récupérer le site
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Installer Capacitor et les bibliothèques
+        run: |
+          npm init -y
+          npm install --no-audit --no-fund @capacitor/core@6.2.4 @capacitor/android@6.2.4 @capacitor/share@6.0.4 @capacitor/filesystem@6.0.4 @capacitor/status-bar@6.0.3 @capacitor/splash-screen@6.0.4 jspdf@2.5.1 jspdf-autotable@3.5.28 @supabase/supabase-js@2 qrcode-generator@1.4.4 @fortawesome/fontawesome-free@6.7.2 @fontsource/dm-sans @fontsource/plus-jakarta-sans @fontsource/ibm-plex-mono
+          npm install --no-audit --no-fund --save-dev @capacitor/cli@6.2.4 @capacitor/assets@3.0.5
+
+      - name: Configuration de l'application
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "bj.progestion.app",
+            "appName": "ProGestion",
+            "webDir": "www",
+            "server": { "androidScheme": "https" },
+            "plugins": {
+              "SplashScreen": { "launchShowDuration": 700, "backgroundColor": "#047857", "showSpinner": false },
+              "StatusBar": { "style": "DARK", "backgroundColor": "#047857", "overlaysWebView": false }
+            }
+          }
+          EOF
+
+      - name: Préparer le site (bibliothèques embarquées)
+        run: |
+          cat > prepare-www.mjs <<'EOF'
+          // Construit le dossier www/ : le site + toutes les bibliothèques en local (l'application fonctionne ainsi sans réseau dès le premier lancement)
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const nm = p => path.join('node_modules', p);
+          const cp = (src, dst) => { fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst); };
+
+          fs.rmSync('www', { recursive: true, force: true });
+          for (const f of ['script.js', 'style.css', 'theme.css', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']) {
+            if (fs.existsSync(f)) cp(f, 'www/' + f);
+          }
+          cp(nm('jspdf/dist/jspdf.umd.min.js'), 'www/vendor/jspdf.umd.min.js');
+          cp(nm('jspdf-autotable/dist/jspdf.plugin.autotable.min.js'), 'www/vendor/jspdf.plugin.autotable.min.js');
+          cp(nm('@supabase/supabase-js/dist/umd/supabase.js'), 'www/vendor/supabase.js');
+          cp(nm('qrcode-generator/qrcode.js'), 'www/vendor/qrcode.js');
+          cp(nm('@fortawesome/fontawesome-free/css/all.min.css'), 'www/vendor/fa/css/all.min.css');
+          for (const f of fs.readdirSync(nm('@fortawesome/fontawesome-free/webfonts'))) {
+            if (f.endsWith('.woff2')) cp(nm('@fortawesome/fontawesome-free/webfonts/' + f), 'www/vendor/fa/webfonts/' + f);
+          }
+
+          const fonts = [['dm-sans', 'DM Sans', [400, 500, 600, 700]], ['plus-jakarta-sans', 'Plus Jakarta Sans', [600, 700, 800]], ['ibm-plex-mono', 'IBM Plex Mono', [500, 600]]];
+          let css = '';
+          for (const [pkg, family, weights] of fonts) {
+            for (const w of weights) {
+              const file = `${pkg}-latin-${w}-normal.woff2`;
+              cp(nm(`@fontsource/${pkg}/files/${file}`), 'www/vendor/fonts/' + file);
+              css += `@font-face{font-family:'${family}';font-style:normal;font-weight:${w};font-display:swap;src:url(fonts/${file}) format('woff2')}\n`;
+            }
+          }
+          fs.writeFileSync('www/vendor/fonts.css', css);
+
+          let html = fs.readFileSync('index.html', 'utf8');
+          html = html
+            .replace(/<link[^>]*rel="preconnect"[^>]*>\s*/g, '')
+            .replace(/<link[^>]*fonts\.googleapis\.com[^>]*>/, '<link rel="stylesheet" href="vendor/fonts.css">')
+            .replace(/<link[^>]*font-awesome[^>]*>/, '<link rel="stylesheet" href="vendor/fa/css/all.min.css">')
+            .replace(/<script src="[^"]*jspdf\.umd[^"]*"><\/script>/, '<script src="vendor/jspdf.umd.min.js"></script>')
+            .replace(/<script src="[^"]*jspdf\.plugin\.autotable[^"]*"><\/script>/, '<script src="vendor/jspdf.plugin.autotable.min.js"></script>')
+            .replace(/<script src="[^"]*supabase-js[^"]*"><\/script>/, '<script src="vendor/supabase.js"></script>')
+            .replace(/<script src="[^"]*qrcode[^"]*"><\/script>/, '<script src="vendor/qrcode.js"></script>');
+          const left = [...html.matchAll(/(?:src|href)="(https?:\/\/[^"]+)"/g)].map(m => m[1]).filter(u => !/wa\.me|emeride7/.test(u));
+          if (left.length) { console.error('Adresses externes restantes :', left); process.exit(1); }
+          fs.writeFileSync('www/index.html', html);
+          console.log('www/ prêt :', fs.readdirSync('www').join(', '));
+          EOF
+          node prepare-www.mjs
+
+      - name: Icône et écran de démarrage
+        run: |
+          pip install --quiet pillow
+          cat > make-assets.py <<'EOF'
+          # Icône et écran de démarrage de l'application, à partir des icônes du site
+          from PIL import Image
+          import os
+          os.makedirs('assets', exist_ok=True)
+          GREEN = (4, 120, 87, 255)
+          icon = Image.open('icon-512.png').convert('RGBA')
+          mask = Image.open('icon-maskable-512.png').convert('RGBA')
+          icon.resize((1024, 1024), Image.LANCZOS).save('assets/icon-only.png')
+          mask.resize((1024, 1024), Image.LANCZOS).save('assets/icon-foreground.png')
+          Image.new('RGBA', (1024, 1024), GREEN).save('assets/icon-background.png')
+          splash = Image.new('RGBA', (2732, 2732), GREEN)
+          logo = icon.resize((640, 640), Image.LANCZOS)
+          splash.paste(logo, ((2732 - 640) // 2, (2732 - 640) // 2), logo)
+          splash.save('assets/splash.png'); splash.save('assets/splash-dark.png')
+          print('assets prêts')
+          EOF
+          python3 make-assets.py
+
+      - name: Créer le projet Android
+        run: |
+          npx cap add android
+          npx @capacitor/assets generate --android --iconBackgroundColor '#047857' --splashBackgroundColor '#047857'
+          npx cap sync android
+
+      - name: Compiler l'APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Nommer le fichier
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk ProGestion.apk
+
+      - name: Conserver l'APK (Actions)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProGestion-APK
+          path: ProGestion.apk
+
+      - name: Publier l'APK (lien de téléchargement stable)
+        uses: ncipollo/release-action@v1
+        with:
+          tag: apk-latest
+          name: Application Android ProGestion
+          body: "Téléchargez ProGestion.apk sur votre téléphone Android, puis ouvrez-le pour l'installer."
+          artifacts: ProGestion.apk
+          allowUpdates: true
+          replacesArtifacts: true
+          makeLatest: false
+          token: ${{ secrets.GITHUB_TOKEN }}
