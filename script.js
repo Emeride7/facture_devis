@@ -128,7 +128,7 @@
 
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
-    const i = document.querySelector('#btnTheme i'); if (i) i.className = t === 'dark' ? 'fas fa-sun' : 'fas fa-moon';
+    const sw = document.getElementById('themeSwitch'); if (sw) sw.checked = t === 'dark';
     const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === 'dark' ? '#0b1220' : '#047857';
   }
 
@@ -832,6 +832,7 @@
     const nta = $('#docNotes'); if (nta && !nta.dataset.ph) nta.dataset.ph = nta.placeholder;
     if (nta) nta.placeholder = isBL ? 'Observations : état des colis, réserves, remarques du client…' : nta.dataset.ph;
     const mk = $('#btnMakeBL'); if (mk) mk.style.display = isBL ? 'none' : '';
+    const mk2 = $('#btnMakeBL2'); if (mk2) mk2.style.display = isBL ? 'none' : '';
     const sel = $('#docStatus');
     if (sel) {
       if (!state._statusOptsHTML) state._statusOptsHTML = sel.innerHTML;
@@ -2945,7 +2946,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       }
     });
 
-    ['#btnLogout', '#btnLogoutTop'].forEach(sel => $(sel)?.addEventListener('click', async () => {
+    ['#btnLogout'].forEach(sel => $(sel)?.addEventListener('click', async () => {
       if (!confirm('Se déconnecter ?')) return;
       await doLogout();
     }));
@@ -2968,10 +2969,12 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
     // Thème clair / sombre
     let theme = 'light'; try { theme = window.localStorage.getItem('pg_theme') || 'light'; } catch (_) {}
     applyTheme(theme);
-    $('#btnTheme')?.addEventListener('click', () => {
-      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    $('#themeSwitch')?.addEventListener('change', e => {
+      const next = e.target.checked ? 'dark' : 'light';
       applyTheme(next); try { window.localStorage.setItem('pg_theme', next); } catch (_) {}
     });
+    $('#btnLogoutSettings')?.addEventListener('click', async () => { if (confirm('Se déconnecter ?')) await doLogout(); });
+    $('#btnMakeBL2')?.addEventListener('click', () => createDeliveryFrom(collectData()));
     // Éditeur mobile : onglets Formulaire / Aperçu + barre d'actions
     $('#editorTabs')?.addEventListener('click', e => {
       const b = e.target.closest('button[data-tab]'); if (!b) return;
@@ -3050,7 +3053,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       if (data === true) {
         state.isAdmin = true; state.docLimit = 100000; updateCounterBadge(); loadCodes();
         const pend = await loadUsers();
-        if (pend) toast(`${pend} compte${pend > 1 ? 's' : ''} en attente de validation (Mon entreprise › Administration)`, 'warning', 9000);
+        if (pend) toast(`${pend} compte${pend > 1 ? 's' : ''} en attente de validation (Mon entreprise › Administration)`, 'warning', 5000);
       }
     } catch (_) { /* pas admin */ }
   }
@@ -3461,6 +3464,7 @@ ${wordsHtml}${payHtml}${d.notes ? `<div style="margin-top:3cqw;white-space:pre-l
       showGate(acc); return;
     }
     hideGate();
+    const ae = $('#accountEmail'); if (ae) ae.textContent = state.currentUser?.email || '—';
     state.isAdmin = !!acc.admin;
     state.docLimit = acc.admin ? 100000 : (acc.doc_limit || DOC_LIMIT);
     clearInterval(_appPoll);   // un blocage décidé par l'admin prend effet en moins d'une minute

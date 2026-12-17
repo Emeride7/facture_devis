@@ -18,8 +18,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="style.css?v=13">
-  <link rel="stylesheet" href="theme.css?v=13">
+  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="theme.css?v=14">
 </head>
 <body data-theme="blue" data-view="editor">
   <div class="app-shell">
@@ -141,12 +141,6 @@
             <button type="button" class="btn-top btn-save-top" id="btnArchive" title="Sauvegarder (Ctrl+S)">
               <i class="fas fa-save"></i>
               <span class="btn-top-label">Sauvegarder</span>
-            </button>
-            <button type="button" class="btn-top keep" id="btnTheme" title="Mode sombre" aria-label="Changer de thème">
-              <i class="fas fa-moon"></i>
-            </button>
-            <button type="button" class="btn-top keep btn-logout-top" id="btnLogoutTop" title="Se déconnecter" aria-label="Se déconnecter">
-              <i class="fas fa-sign-out-alt"></i>
             </button>
             <button type="button" class="btn-top btn-bl" id="btnMakeBL" title="Créer un bordereau de livraison à partir de ce document">
               <i class="fas fa-truck"></i>
@@ -279,10 +273,11 @@
                   <div class="dsb-right">
                     <button type="button" class="btn-undo" id="btnUndo" title="Annuler (Ctrl+Z)" disabled><i class="fas fa-undo"></i></button>
                     <button type="button" class="btn-redo" id="btnRedo" title="Rétablir (Ctrl+Y)" disabled><i class="fas fa-redo"></i></button>
+                    <button type="button" class="btn-bl-mini" id="btnMakeBL2" title="Créer un bordereau de livraison"><i class="fas fa-truck"></i> <span>Bordereau</span></button>
                   </div>
                 </div>
                 <div class="editor-banner-metrics">
-                  <div class="metric-chip"><span>Total TTC</span><strong><span id="bannerGrandTotal">0</span> <span class="curr">CFA</span></strong></div>
+                  <div class="metric-chip"><span>Total TTC</span><strong><span id="bannerGrandTotal">0</span></strong></div>
                   <div class="metric-chip"><span>N° document</span><strong id="bannerDocNumber">—</strong></div>
                 </div>
               </div>
@@ -636,6 +631,14 @@
           </div>
           
           <div class="settings-grid">
+            <!-- Mon compte : affichage et déconnexion -->
+            <div class="settings-card settings-card-full account-card">
+              <div class="settings-card-title"><i class="fas fa-user-circle"></i> Mon compte</div>
+              <div class="account-row"><span class="account-label">Connecté en tant que</span><strong id="accountEmail">—</strong></div>
+              <div class="account-row"><label class="switch-row" for="themeSwitch"><span><i class="fas fa-moon"></i> Mode sombre</span><input type="checkbox" id="themeSwitch" role="switch"></label></div>
+              <div class="account-row"><button type="button" class="btn-logout-card" id="btnLogoutSettings"><i class="fas fa-sign-out-alt"></i> Se déconnecter</button></div>
+            </div>
+
             <!-- Informations générales -->
             <div class="settings-card settings-card-full">
               <div class="settings-card-title"><i class="fas fa-info-circle"></i> Informations générales</div>
@@ -1029,7 +1032,7 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-  <script src="script.js?v=13"></script>
+  <script src="script.js?v=14"></script>
   <script>if ('serviceWorker' in navigator && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) { window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); }</script>
 </body>
 </html>
